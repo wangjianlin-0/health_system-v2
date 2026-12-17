@@ -45,7 +45,6 @@ def main():
     os.environ['HEALTH_DB_PATH'] = str(data / 'health.sqlite3')
     os.environ['ECG_UPLOAD_DIR'] = str(data / 'uploads')
     os.environ['ECG_MODEL_TYPE'] = 'openecg'
-    os.environ['ECG_EXPLANATION_PROVIDER'] = 'template'
     log = (data / 'desktop.log').open('a', encoding='utf-8', buffering=1)
     sys.stdout = sys.stderr = log
     logging.basicConfig(stream=log, level=logging.INFO)

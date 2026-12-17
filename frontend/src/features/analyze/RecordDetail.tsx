@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import Markdown from 'react-markdown';
+import { medicalMarkdown } from './medicalMarkdown';
 import BodyContextForm from './BodyContextForm';
 import EcgImageExport from './EcgImageExport';
 import { Link, useNavigate } from 'react-router-dom';
@@ -8,6 +10,54 @@ import {
 } from '../../services/api';
 import Waveform from '../../components/Waveform';
 import { OutcomeBadge, OwnerTag, QualityBadge } from '../../components/badges';
+
+import { recordFindings, type Finding } from './recordFindings';
+
+type TermAnswer = {error: string} | {
+  content: string; cached: boolean; sources: {index: number; title: string; url: string}[];
+};
+
+function EvidenceRow({finding}: {finding: Finding}) {
+  const {name, value, meaning, localOnly} = finding;
+  const [answer, setAnswer] = useState<TermAnswer>();
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  async function toggle() {
+    setOpen(!open);
+    if (open || busy || (answer && !('error' in answer))) return;
+    setBusy(true);
+    try {
+      setAnswer(await post<TermAnswer>('/ecg-terms/' + encodeURIComponent(name), {}));
+    } catch {
+      setAnswer({error: '查询失败，请检查登录状态和网络后重试。'});
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="record-finding">
+    <div><strong>{name} · {value}</strong>
+      {!localOnly && <button type="button" aria-expanded={open} onClick={() => void toggle()}>
+        {open ? '收起' : '查看医学解释'}</button>}
+    </div>
+    <p>{meaning}</p>
+    {open && <div aria-live="polite">
+      {busy ? <p>正在查询{name}…</p> : answer && ('error' in answer ? <p>{answer.error}</p> : <>
+        <p className="hint">阿里云 CleverSee · {answer.cached ? '本地缓存' : '在线问答'}</p>
+        <div className="medical-markdown">
+          <Markdown skipHtml disallowedElements={['img']} components={{
+            a: ({href, children}) => href && /^https?:\/\//i.test(href)
+              ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+              : <>{children}</>,
+          }}>{medicalMarkdown(answer.content)}</Markdown>
+        </div>
+        {answer.sources.length > 0 && <details><summary>参考资料（{answer.sources.length}）</summary>
+          {answer.sources.map(s => <p key={s.index}>[{s.index}] {s.url
+            ? <a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> : s.title}</p>)}
+        </details>}
+      </>)}
+    </div>}
+  </div>;
+}
 
 const waveformRanges = [
   {length: 10, label: '10s'},
@@ -59,6 +109,7 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
   const prediction = result.prediction;
   const quality = result.quality;
   const detail = prediction.explanation_detail;
+  const findings = recordFindings(result);
   const beatAnalysis = result.beat_analysis;
   const rhythmAnalysis = result.rhythm_analysis;
   const rateAnalysis = result.rate_analysis;
@@ -440,7 +491,8 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
     </div>}
 
     {detailTab === 'notes' && <div className="analysis-tab-content analysis-notes-layout">
-      <div className="care-advice-grid">
+      {safety?.urgent && <p className="notice" role="alert">{safety.message}</p>}
+      {!safety?.urgent && detail?.provider !== 'deepseek' && <div className="care-advice-grid">
         <section><h2>长辈当下照护要点</h2><ul>
           <li>先静坐或半卧位休息 15 分钟，避免急起急走与劳累。</li>
           <li>暂时停饮浓茶、咖啡，保持情绪平稳、呼吸均匀。</li>
@@ -452,14 +504,23 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
           <li>就诊时可提供心电图片、逐拍 CSV 和当时的身体感受。</li>
         </ul></section>
         <p className="care-followup"><span aria-hidden="true">◷</span> 复测时机：静坐休息约 15 分钟后再测，并按医生建议安排随访。</p>
-      </div>
-      {detail && !modelMissing && <section className="explanation analysis-interpretation-card">
-      <div className="analysis-notes-heading"><div><span>AI 辅助解读</span><h2>本次记录说明</h2></div>
-        {detail.provider && <span className="analysis-provider">{detail.provider === 'deepseek' ? 'DeepSeek' : '本地模板'}</span>}
-      </div>
-      {detail.elderly_summary && <div className="plain-summary">
-        <span>先看结论</span><p>{detail.elderly_summary}</p>
       </div>}
+      {((detail && !modelMissing) || findings.length > 0) && <section className="explanation analysis-interpretation-card">
+      <div className="analysis-notes-heading"><div><span>AI 辅助解读</span><h2>本次记录说明</h2></div>
+        {detail?.provider && !modelMissing && <span className="analysis-provider">
+          {detail.provider === 'template' ? '本地模板' : detail.provider === 'safety' ? '安全提示' : detail.model || detail.provider}
+        </span>}
+      </div>
+      {detail?.status === 'unavailable' && <p role="status">{detail.summary}</p>}
+      {!modelMissing && detail?.elderly_summary && <div className="plain-summary">
+        <span>先看结论</span><p style={{whiteSpace: 'pre-line'}}>{detail.elderly_summary}</p>
+      </div>}
+      {findings.length > 0 && <>
+        <h3>本次数据与解读</h3>
+        <p className="hint">以下为本地分析结果。展开的医学解释仅供科普，不构成诊断。</p>
+        {findings.map(item => <EvidenceRow key={record.id + ':' + item.name} finding={item} />)}
+      </>}
+      {detail && !modelMissing && <>
       {detail.professional_interpretation && <><h3>专业解释</h3><p>{detail.professional_interpretation}</p></>}
       {detail.condition_education?.length ? <div className="condition-education">
         <h3>异常相关知识</h3>
@@ -474,8 +535,8 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
       {detail.evidence?.length ? <><h3>分析依据</h3><ul>{detail.evidence.map(item => <li key={item}>{item}</li>)}</ul></> : null}
       {detail.uncertainty?.length ? <><h3>不确定说明</h3><ul>{detail.uncertainty.map(item => <li key={item}>{item}</li>)}</ul></> : null}
       {detail.next_steps?.length ? <><h3>下一步建议</h3><ul>{detail.next_steps.map(item => <li key={item}>{item}</li>)}</ul></> : null}
+      </>}
     </section>}
-
     {owned ? <section className="note-editor analysis-personal-note">
       <div className="analysis-notes-heading"><div><span>个人补充</span><h2>测量备注</h2></div>
         <span className="analysis-note-count">{note.length} / 500</span></div>

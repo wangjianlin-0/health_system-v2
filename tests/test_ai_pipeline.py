@@ -41,6 +41,24 @@ def test_hardware_csv_converts_raw_ecg_column():
     assert result['samples'] == [0.0, 2420 / (6 * 8388608)]
 
 
+def test_report_uses_aggregate_counts_without_events():
+    from ai_model.explanation.generator import _report_input
+    report = _report_input({
+        'beat_analysis': {'source': 'edge_hgb', 'counts': {'pvc': 2}, 'events': ['private']},
+        'measurements': {'beats': {'items': ['private']}},
+        'note': 'private',
+    })
+    assert report['beat_analysis']['counts'] == {'VF': 2}
+    assert 'private' not in str(report)
+
+
+def test_urgent_rule_skips_cloud(monkeypatch):
+    monkeypatch.setenv('ECG_EXPLANATION_PROVIDER', 'deepseek')
+    result = generate_explanation({'safety': {'urgent': True, 'message': 'urgent'}})
+    assert result['summary'] == 'urgent'
+    assert result['api_called'] is False
+
+
 def test_deepseek_defaults(monkeypatch):
     import ai_model.explanation.generator as generator
 
@@ -63,8 +81,9 @@ def test_deepseek_defaults(monkeypatch):
         'quality': {'status': 'basic_checks_passed'},
     })
     assert captured['url'] == 'https://api.deepseek.com/chat/completions'
-    assert '"model": "deepseek-chat"' in captured['body']
-    assert result['provider'] == 'template'
+    assert '"model": "deepseek-flash"' in captured['body']
+    assert result['provider'] == 'deepseek'
+    assert result['status'] == 'unavailable'
     assert result['api_called'] is False
 
 

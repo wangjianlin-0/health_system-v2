@@ -9,10 +9,15 @@ from app.api.auth import current_user
 from app.core import errors
 from app.core.config import settings
 from app.core.runner import runner
-from app.services import records
+from app.services import records, medical_terms
 from signal_processing.python.ecg_preprocessing import parse_csv
 
 router = APIRouter(tags=['记录与分析'])
+
+
+@router.post('/ecg-terms/{term}')
+def explain_term(term: str, user: str = Depends(current_user)):
+    return medical_terms.explain(term)
 
 
 class NoteUpdate(BaseModel):

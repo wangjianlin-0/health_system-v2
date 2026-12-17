@@ -366,3 +366,39 @@ body:has(.dashboard-page) main{width:calc(100% - 44px);max-width:1760px;margin:1
 @media(max-width:760px){.stat-grid{grid-template-columns:repeat(2,1fr)}.result-grid{grid-template-columns:1fr}.record-row{grid-template-columns:1fr 1fr;gap:8px}.record-actions{grid-column:1/-1;justify-content:flex-start}.record-main{grid-column:1/-1}}
 
 .beat-classification-panel{border-top:4px solid #147b74}.beat-classification-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}.beat-classification-heading h2{margin:0}.beat-classification-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}.beat-classification-grid>div{padding:16px;background:#f2f7f5;border:1px solid #d8e7e4;border-radius:12px}.beat-classification-grid dt{display:flex;flex-direction:column;gap:8px;color:#526e74;font-size:13px}.beat-class-code{font-size:20px;font-weight:700;color:#147b74}.beat-classification-grid dd{margin:12px 0 0;font-size:30px;font-variant-numeric:tabular-nums;color:#173f48}.beat-classification-grid dd span{margin-left:8px;font-size:12px;color:#698580}@media(max-width:620px){.beat-classification-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.record-finding { padding: 10px 0; border-top: 1px solid #e4eceb; overflow-wrap: anywhere; }
+.record-finding > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; color: #25485a; }
+.record-finding button { padding: 5px 9px; border: 1px solid #cce6df; background: #eff9f6; color: #176655; border-radius: 7px; font-size: 12px; }
+.analysis-interpretation-card .record-finding p { margin: 5px 0 0; font-size: 12px; line-height: 1.7; }
+.record-finding [aria-live] { margin-top: 8px; padding: 8px 12px; background: #f6f9fa; border-radius: 8px; }
+.record-finding summary { cursor: pointer; margin-top: 8px; font-size: 12px; }
+.record-finding .medical-markdown {
+  margin: 10px 0 14px;
+  max-width: 68em;
+  color: #354b60;
+  font-size: 14px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.record-finding .medical-markdown :is(p, li) {
+  margin: .4em 0;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.record-finding .medical-markdown :is(h1,h2,h3,h4,h5,h6) {
+  margin: 1.1em 0 .4em;
+  padding-left: .6em;
+  border-left: 3px solid #429582;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #205d54;
+}
+.record-finding .medical-markdown :is(ul,ol) { display: block; margin: .5em 0; padding-left: 1.6em; }
+.record-finding .medical-markdown ul { list-style: disc; }
+.record-finding .medical-markdown ol { list-style: decimal; }
+.record-finding .medical-markdown li::marker { color: #388276; }
+.record-finding .medical-markdown strong { color: #203e53; font-weight: 700; }
+.record-finding .medical-markdown pre { white-space: pre-wrap; }
+.record-finding .medical-markdown + details { border-top: 1px solid #dce7e8; padding-top: 4px; }

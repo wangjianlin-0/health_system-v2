@@ -30,12 +30,23 @@ export interface HeartRate {
   regularity?: string | null;
 }
 export interface Prediction {
+  intervals_ms?: Partial<Record<'qrs_duration' | 'pr' | 'qt' | 'p_duration' | 't_duration', number | null>> | null;
+  evidence?: {
+    measurements?: Pick<Prediction, 'heart_rate' | 'beats' | 'intervals_ms'>;
+    rhythm_analysis?: RhythmAnalysis;
+    beat_analysis?: BeatAnalysis;
+    rate_analysis?: RateAnalysis;
+    r_peak_analysis?: RPeakAnalysis;
+    quality?: QualityInfo;
+  };
   classes?: string[];
   preview?: boolean;
   inference_ms?: number;
   status: string;
   label: string | null;
+  display_label?: string;
   confidence: number | null;
+  analysis_scope?: {start_sec?: number; end_sec?: number};
   model_version?: string | null;
   explanation: string;
   heart_rate?: HeartRate | null;
@@ -44,6 +55,9 @@ export interface Prediction {
   beats?: {count: number; vpc_count?: number; classified_count?: number; unclassified_count?: number;
     by_type?: Record<string, number>; items?: BeatItem[]} | null;
   explanation_detail?: {
+    model?: string;
+    status?: string;
+    summary?: string;
     elderly_summary?: string;
     professional_interpretation?: string;
     condition_education?: Array<{condition: string; what_it_means: string; possible_symptoms: string[];
@@ -97,6 +111,7 @@ export interface BeatItem {
 }
 export interface EcgResult {
   source: string;
+  model_type?: string;
   waveform: number[];
   waveform_processed_mV?: number[];
   sample_rate_hz: number;
