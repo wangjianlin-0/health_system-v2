@@ -22,9 +22,12 @@ class EnsembleBeatClassifier:
         review_items = (review.get('beats') or {}).get('items') or []
         comparisons = self._compare(primary_items, review_items)
         disagreements = [row for row in comparisons if row['status'] == 'disagree']
+        version = self.model_version
+        if primary.get('cnn_backend') in ('int8', 'native_fp32'):
+            version = version.replace('H27', 'H27-' + primary['cnn_backend'].upper())
         return {
             **primary,
-            'model_version': self.model_version,
+            'model_version': version,
             'source': 'ensemble_review',
             'review_model': {
                 'status': review.get('status'), 'model_version': review.get('model_version'),
