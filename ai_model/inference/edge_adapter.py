@@ -32,7 +32,7 @@ class EdgeClassifier:
             return unavailable('模型输入要求2秒以上的完整记录，最多200000点。')
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
             return unavailable('模型输入存在非有限值。')
-        if self.kind == 'cnn' and importlib.util.find_spec('torch') is None:
+        if self.kind == 'cnn' and os.getenv('ECG_CNN_BACKEND', 'torch') == 'torch' and importlib.util.find_spec('torch') is None:
             return unavailable('CNN 推理依赖 PyTorch，当前 Python 环境未安装 torch。')
         env = dict(os.environ)
         env.update({name: '4' for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')})
@@ -50,6 +50,10 @@ class EdgeClassifier:
             raw = json.loads(response.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return unavailable('电脑模型进程失败或超时，未生成分类。')
+        if self.kind == 'cnn':
+            base['cnn_backend'] = raw['cnn_backend']
+            if raw['cnn_backend'] != 'torch':
+                base['model_version'] += '-' + raw['cnn_backend'].upper()
         beats = raw['beats']
         classes = raw['classes']
         counts = {label: sum(b['valid'] and b['label'] == label for b in beats) for label in classes}

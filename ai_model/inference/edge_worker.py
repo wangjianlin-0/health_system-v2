@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import sys
+import os
 
 VENDOR = Path(__file__).resolve().parents[1] / 'vendor' / 'ecg_edge'
 MODULE = VENDOR / 'model' / 'inference'
@@ -28,10 +29,20 @@ def run(payload):
         asset = MODULE / 'assets' / 'v92_fold0.npz'
     elif kind == 'cnn':
         import numpy as np
-        import torch
-        from model.cnn_fourclass.network import classify_mv
-        torch.set_num_threads(4)
-        raw = classify_mv(payload['samples'], fold=0, preprocess='hp05', sampling_hz=500)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import h27
+        backend = os.getenv('ECG_CNN_BACKEND', 'torch')
+        if backend == 'auto':
+            backend = 'int8' if h27.supported() else 'torch'
+        if backend == 'torch':
+            import torch
+            from model.cnn_fourclass.network import classify_mv
+            torch.set_num_threads(4)
+            raw = classify_mv(payload['samples'], fold=0, preprocess='hp05', sampling_hz=500)
+        elif backend in ('int8', 'native_fp32'):
+            raw = h27.classify(payload['samples'], backend == 'int8')
+        else:
+            raise ValueError('Unknown ECG_CNN_BACKEND')
         beats = []
         for i, position in enumerate(raw['positions500']):
             valid = bool(raw['valid'][i])
@@ -45,8 +56,10 @@ def run(payload):
                 waveform_ready_sample500=int(raw['ready500'][i]), decision_sample500=int(raw['ready500'][i]),
                 valid=valid, class_id=class_id, label=['N', 'S', 'V', 'F'][class_id] if valid else 'UNCLASSIFIED',
                 probabilities=probabilities))
-        result = dict(classes=['N', 'S', 'V', 'F'], beats=beats, clipped_samples=raw['clipped_samples'])
+        result = dict(cnn_backend=backend, classes=['N', 'S', 'V', 'F'], beats=beats, clipped_samples=raw['clipped_samples'])
         asset = VENDOR / 'model' / 'cnn_fourclass' / 'assets' / 'fold_0.pt'
+        if backend != 'torch':
+            asset = h27.HERE / ('w8.bin' if backend == 'int8' else 'fp32.bin')
     else:
         raise ValueError('只支持cnn/hgb')
     result['model_sha256'] = hashlib.sha256(asset.read_bytes()).hexdigest()
