@@ -3,7 +3,7 @@ import { DragEvent, FormEvent, useState } from 'react';
 const MAX_BYTES = 5_000_000;
 
 export default function UploadForm({onSubmit, onReplay, busy, progress, error}: {
-  onSubmit: (file: File, rate: number, model: string) => void;
+  onSubmit: (file: File, rate: number) => void;
   onReplay: () => void;
   busy: boolean;
   progress: number;
@@ -11,7 +11,6 @@ export default function UploadForm({onSubmit, onReplay, busy, progress, error}: 
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [rate, setRate] = useState(500);
-  const [model, setModel] = useState('cnn');
   const [localError, setLocalError] = useState('');
   const [dragging, setDragging] = useState(false);
 
@@ -36,7 +35,7 @@ export default function UploadForm({onSubmit, onReplay, busy, progress, error}: 
       return;
     }
     setLocalError('');
-    onSubmit(file, rate, model);
+    onSubmit(file, rate);
   }
 
   function drop(event: DragEvent<HTMLDivElement>) {
@@ -64,15 +63,8 @@ export default function UploadForm({onSubmit, onReplay, busy, progress, error}: 
       <input type="number" min={50} max={2000} value={rate} required
              onChange={event => setRate(Number(event.target.value))} />
     </label>
-    <label>分析模型<select value={model} onChange={event => setModel(event.target.value)}>
-      <option value="cnn">CNN H27 · 四类 N/S/V/F（500 Hz）</option>
-      <option value="hgb">HGB v92 · 三类 N/S/VF（500 Hz）</option>
-      <option value="ensemble">CNN主判 + HGB一致性复核（500 Hz）</option>
-      <option value="openecg">OpenECG · 可选依赖（500 Hz，至少 10 秒）</option>
-      <option value="none">仅信号检查</option>
-    </select></label>
     </div>
-    <small className="hint upload-model-hint">CNN、HGB 和 OpenECG 模型对采样率及时长有要求，请按设备实际参数填写。</small>
+    <small className="hint upload-model-hint">自动联合分析心律与心拍。完整分析需要 500 Hz、至少 10 秒的单导联心电，请填写实际采样率。</small>
     {progress > 0 && progress < 100 && <div className="progress" role="progressbar" aria-valuenow={progress}
           aria-valuemin={0} aria-valuemax={100}><span style={{width: `${progress}%`}} /></div>}
     {(localError || error) && <p className="notice notice-error" role="alert">{localError || error}</p>}

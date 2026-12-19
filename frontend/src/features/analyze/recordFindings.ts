@@ -1,5 +1,17 @@
 import type { EcgResult } from '../../services/api';
 
+export function beatMarker(label: string, mergedVf = false) {
+  switch (label.trim().toUpperCase()) {
+    case 'N': case 'NORMAL': case 'SINUS': return {label: 'N', kind: 'normal'} as const;
+    case 'S': case 'PAC': return {label: 'S', kind: 'attention'} as const;
+    case 'V': case 'VPC': case 'PVC': return {label: mergedVf ? 'VF' : 'V', kind: 'attention'} as const;
+    case 'VF': return {label: 'VF', kind: 'attention'} as const;
+    case 'F': case 'FUSION': return {label: 'F', kind: 'attention'} as const;
+    case 'PACED': return {label: 'paced', kind: 'attention'} as const;
+    default: return {label: '', kind: 'unknown'} as const;
+  }
+}
+
 export type Finding = {name: string; value: string; meaning: string; localOnly?: boolean};
 
 const rhythms = new Map([
@@ -20,16 +32,23 @@ export function recordFindings(result: EcgResult): Finding[] {
   if (result.quality.status === 'insufficient' || evidence?.quality?.status === 'insufficient'
       || p.status === 'skipped_quality') return [];
   const rows: Finding[] = [];
-  const four = result.model_type === 'openecg_fourclass';
+  const four = result.model_type === 'openecg_fourclass' || result.model_type === 'openecg_fourclass_cnn';
   const scope = p.analysis_scope;
   const window = four && scope?.start_sec != null && scope.end_sec != null
     ? `${scope.start_sec}–${scope.end_sec} 秒 · ` : '';
-  const codes = !four && rhythm?.status === 'classified'
+  const integrated = evidence?.integrated;
+  const dimensions = integrated?.dimensions;
+  const sources = dimensions && {...dimensions.rhythm, ...dimensions.conduction};
+  const codes = sources ? Object.keys(sources) : !four && rhythm?.status === 'classified'
     ? [rhythm.primary, ...(rhythm.conduction_flags ?? [])]
     : p.status === 'classified' ? [p.label] : [];
   for (const code of new Set(codes)) {
     const entry = code && rhythms.get(code);
-    if (entry) rows.push({name: entry[0], value: window + (four && p.display_label
+    const central = code && sources?.[code]?.includes('central');
+    const scopeText = central && integrated?.central_window
+      ? '中央窗口 ' + integrated.central_window.join('–') + ' 秒' : '';
+    const origin = code && sources ? [sources[code]?.includes('standard') ? '全程滑窗' : '', scopeText].filter(Boolean).join(' · ') : '';
+    if (entry) rows.push({name: entry[0], value: origin || window + (four && p.display_label
       ? p.display_label : `模型标签 ${code}`), meaning: entry[1]});
   }
 
@@ -57,7 +76,7 @@ export function recordFindings(result: EcgResult): Finding[] {
   const heart = measures?.heart_rate ?? p.heart_rate;
   measure(rate?.average_bpm ?? heart?.bpm ?? peak?.bpm, '心率', '按每分钟折算的心跳次数。', '次/分');
   measure(rate?.rr_mean_ms ?? heart?.rr_mean_ms ?? peak?.rr_mean_ms, 'RR间期', '相邻两个 R 峰之间的平均时间。');
-  const intervals = measures?.intervals_ms ?? p.intervals_ms;
+  const intervals = dimensions?.intervals_ms ?? measures?.intervals_ms ?? p.intervals_ms;
   measure(intervals?.p_duration, 'P波', '模型测得的 P 波时长中位数。');
   measure(intervals?.t_duration, 'T波', '模型测得的 T 波时长中位数。');
   measure(intervals?.qrs_duration, 'QRS波群', '本次测得的心室除极持续时间。');

@@ -126,7 +126,7 @@ export function drawEcgPaper(record: RecordDetail, options: PaperOptions, page: 
   text(`记录编号  ${record.id}`, 12, rowTop + 8, 2.7);
   text(`图像 ${canvas.width} × ${canvas.height} px · 8 px/mm · 原尺寸宽 297 mm`, 150, rowTop + 8, 2.7);
   ctx.font = `2.7px ${font}`;
-  text(short(`模型  ${record.model_version || '未加载'}   ·   ${result.prediction.label || '未产生分类结果'}`, 272), 12, rowTop + 14, 2.7);
+  text(short(`模型  ${record.model_version || '未加载'}   ·   ${result.prediction.display_label || result.prediction.label || '未产生分类结果'}`, 272), 12, rowTop + 14, 2.7);
   text('单导联辅助记录，分析结果供复核参考。打印请保持原尺寸，勿使用“适合页面”缩放。', 12, rowTop + 20, 2.7, '#6e5555');
   return canvas;
 }

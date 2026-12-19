@@ -13,7 +13,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ai_model.inference.factory import ANALYSIS_MODEL_TYPES
 from ai_model.pipeline import analyze
+from ai_model.evidence_integration import integrate
 from app.core.config import settings
 from app.core.errors import (
     InputUnavailable, RecordNotFound, TaskFinished, TaskNotFound, ValidationError,
@@ -170,7 +172,7 @@ def execute(task_id: str) -> bool:
             _finish_cancelled(task_id)
             return False
         return _save_result(task_id, row["owner_id"], result, row["source_record_id"],
-                            row["input_path"], row["input_sha256"]) is not None
+                            row["input_path"], row["input_sha256"], signal.get("record_title")) is not None
     except Exception as exc:
         _fail(task_id, exc)
         return False
@@ -238,8 +240,24 @@ def _record_columns():
     )
 
 
+def _root_record_row(db, identifier: str, owner: str):
+    """Follow reanalysis ancestry to the first measurement in this account."""
+    seen = set()
+    row = None
+    while identifier and identifier not in seen and len(seen) < 64:
+        seen.add(identifier)
+        next_row = db.execute("SELECT * FROM records WHERE id=? AND owner_id=?",
+                              (identifier, owner)).fetchone()
+        if not next_row:
+            break
+        row = next_row
+        identifier = row["supersedes_record_id"]
+    return row
+
+
 def _save_result(task_id: str, owner: str, result: dict, source_record_id: str | None,
-                 input_path: str | None = None, input_sha256: str | None = None):
+                 input_path: str | None = None, input_sha256: str | None = None,
+                 title: str | None = None):
     summary = _summary_from_result(result)
     record_id = secrets.token_hex(12)
     created_at = _now()
@@ -253,6 +271,26 @@ def _save_result(task_id: str, owner: str, result: dict, source_record_id: str |
         "result": stored_result,
     }
     with connect() as db:
+        if source_record_id:
+            original = _root_record_row(db, source_record_id, owner)
+            if original:
+                source_payload = json.loads(original["payload"])
+                if source_payload.get("body_context"):
+                    payload["body_context"] = source_payload["body_context"]
+                if original["note"]:
+                    payload["note"] = original["note"]
+                title = f"{(source_payload.get('title') or _default_record_title(original)).removesuffix('（重分析）')}（重分析）"
+        if title:
+            payload["title"] = title
+        else:
+            local = _parse_iso(created_at).astimezone()
+            start = datetime.combine(local.date(), datetime.min.time(), tzinfo=local.tzinfo).astimezone(timezone.utc)
+            end = start + timedelta(days=1)
+            count = db.execute(
+                "SELECT COUNT(*) FROM records WHERE owner_id=? AND created_at>=? AND created_at<?",
+                (owner, start.isoformat(), end.isoformat()),
+            ).fetchone()[0]
+            payload["title"] = f"{local:%Y年%m月%d日} 第{count + 1}次测量"
         current = db.execute("SELECT status, cancel_requested FROM analysis_tasks WHERE id=?", (task_id,)).fetchone()
         if not current or current["status"] != "running":
             return None
@@ -267,7 +305,7 @@ def _save_result(task_id: str, owner: str, result: dict, source_record_id: str |
                 summary["duration_sec"], summary["n_samples"], summary["quality_status"],
                 summary["quality_score"], summary["label"], summary["confidence"],
                 summary["heart_rate_bpm"], summary["model_version"], summary["processing_version"],
-                None, input_path, input_sha256, source_record_id, created_at,
+                payload.get("note"), input_path, input_sha256, source_record_id, created_at,
             ),
         )
         if waveform:
@@ -420,9 +458,10 @@ def create(user: str, signal: dict):
 
 
 def _record_summary(row, payload: dict | None = None) -> dict:
-    payload = payload or {}
+    payload = payload or json.loads(row["payload"] or "{}")
     return {
         "id": row["id"],
+        "title": re.sub(r"(?:（重分析）){2,}$", "（重分析）", payload.get("title") or _default_record_title(row)),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"] or row["created_at"],
         "task_id": row["task_id"] or payload.get("task_id"),
@@ -438,11 +477,29 @@ def _record_summary(row, payload: dict | None = None) -> dict:
         "confidence": row["confidence"],
         "heart_rate_bpm": row["heart_rate_bpm"],
         "model_version": row["model_version"],
+        "model_type": (payload.get("result") or {}).get("model_type"),
         "processing_version": row["processing_version"],
         "note": row["note"],
         "supersedes_record_id": row["supersedes_record_id"],
         "owner_username": row["owner_username"] if "owner_username" in row.keys() else None,
     }
+
+
+def _default_record_title(row) -> str:
+    created = _parse_iso(row["created_at"])
+    if not created:
+        return "心电测量"
+    local = created.astimezone()
+    start = datetime.combine(local.date(), datetime.min.time(), tzinfo=local.tzinfo).astimezone(timezone.utc)
+    end = start + timedelta(days=1)
+    with connect() as db:
+        number = db.execute(
+            "SELECT COUNT(*) FROM records WHERE owner_id=? AND created_at>=? AND created_at<? "
+            "AND (created_at<? OR (created_at=? AND id<=?))",
+            (row["owner_id"], start.isoformat(), end.isoformat(), row["created_at"],
+             row["created_at"], row["id"]),
+        ).fetchone()[0]
+    return f"{local:%Y年%m月%d日} 第{max(1, number)}次测量"
 
 
 def _query_parts(user: str, shared: bool, from_date=None, to_date=None, quality=None,
@@ -829,7 +886,7 @@ def reanalyze(user: str, identifier: str, *, model_type: str | None = None) -> d
         raise InputUnavailable("原始输入已清理，无法重分析")
     signal = json.loads(task["payload"])
     if model_type is not None:
-        if model_type not in ('cnn', 'hgb', 'ensemble', 'openecg', 'none'):
+        if model_type not in ANALYSIS_MODEL_TYPES:
             raise ValidationError('不支持的模型')
         signal['model_type'] = model_type
     new_task = submit(user, signal, source_record_id=identifier)
@@ -919,6 +976,11 @@ def detail(user: str, identifier: str):
     payload = json.loads(row["payload"])
     signal_row = _signal_row(identifier)
     result = payload.setdefault("result", {})
+    # Backfill display data in memory only. Never rerun inference or change old reports.
+    prediction = result.get('prediction') or {}
+    evidence = prediction.get('evidence')
+    if isinstance(evidence, dict) and 'integrated' not in evidence:
+        evidence['integrated'] = integrate(prediction, {**result, **evidence}, result.get('model_type'))
     if settings.signal_source != "payload" and signal_row:
         result["waveform"] = signals.decode(
             signal_row["data"], signal_row["encoding"], signal_row["n_samples"])

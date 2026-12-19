@@ -1,0 +1,20 @@
+.analysis-result-quality-card .coach-toggle, .quality-coach button {
+  background:#edf8f5;color:#166859;border:1px solid #c8e5de;border-radius:8px;padding:6px 11px;font-size:13px;cursor:pointer;
+}
+.analysis-result-quality-card .coach-toggle {margin-top:8px}
+.quality-coach {margin:12px 0;padding:clamp(12px,2vw,22px);border:1px solid #cfe3e0;border-radius:15px;background:white;color:#253f52;line-height:1.65}
+.quality-coach header {display:flex;align-items:center;justify-content:space-between}
+.quality-coach h2 {font-size:18px;margin:0}
+.quality-coach h3 {font-size:14px;margin:0 0 5px}
+.quality-coach p,.quality-coach li {font-size:14px;margin:4px 0}
+.quality-coach ul {margin:0;padding-left:1.3em}
+.coach-summary {background:#eef8f6;border-left:3px solid #31927d;border-radius:8px;padding:12px 15px;margin:12px 0;font-size:13px;color:#205c53}
+.coach-metrics,.coach-notes {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.coach-metrics>div {display:grid;align-content:start;padding:12px;background:#f6f9fb;border:1px solid #e7edf1;border-radius:10px;font-size:13px}
+.coach-metrics strong {font-size:clamp(15px,2vw,20px);margin:3px 0;font-variant-numeric:tabular-nums}
+.quality-coach small {font-size:12px;color:#5c7183}
+.coach-metrics .coach-attention {background:#fffaee;border-color:#efd8ad;color:#854812}
+.coach-attention em {display:inline-block;margin-left:6px;font-size:11px;font-style:normal;background:#fbe7c1;padding:0 5px;border-radius:5px}
+.coach-notes {grid-template-columns:1fr 1fr;gap:20px;margin:16px 0;padding-bottom:12px;border-bottom:1px solid #e7edf1}
+@media(max-width:900px){.coach-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.coach-notes{grid-template-columns:1fr;gap:12px}}
+@media(max-width:380px){.coach-metrics{grid-template-columns:1fr}}

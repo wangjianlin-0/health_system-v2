@@ -8,6 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 from urllib import request
+from ai_model.explanation.family_report import PROMPT, validate_family, local_sections
+from urllib.error import HTTPError, URLError
+import ssl
 
 
 EXPLANATION_SYSTEM_PROMPT = """你是“未卜心知”的心电辅助说明助手。
@@ -269,6 +272,20 @@ def _template(payload: dict[str, Any]) -> dict[str, Any]:
         result['condition_education'] = education
         return result
 
+    if payload['classification'].get('task_type') == 'record_level_four_class' and classification:
+        display_label = payload['classification'].get('display_label') or classification
+        summary = f'中央 10 秒四分类筛查结果为{display_label}，供波形复核参考。'
+        result = {
+            'summary': summary, 'elderly_summary': summary,
+            'professional_interpretation': '四分类只使用中央 10 秒单导联数据。',
+            'risk_level': (payload.get('safety') or {}).get('level', 'reference_only'),
+            'advice': '保存记录供复核。', 'next_steps': ['保存本次记录。'],
+            'measurement_guidance': [],
+        }
+        result.update(_common_fields(labels, limitations))
+        result['condition_education'] = education
+        return result
+
     heart_rate_text = _heart_rate_text(payload)
     if payload['classification'].get('task_type') == 'beat_level' and classification:
         plain_summary = _plain_beat_summary(payload)
@@ -337,6 +354,8 @@ def _report_input(payload):
     def pick(obj, keys):
         return {k: obj[k] for k in keys.split() if k in (obj or {})}
 
+    if payload.get('integrated') and payload.get('joint_analysis'):
+        return {**payload['integrated'], 'safety': pick(payload.get('safety'), 'level urgent')}
     measures = payload.get('measurements') or {}
     beats = payload.get('beat_analysis') or {}
     report = {
@@ -351,6 +370,8 @@ def _report_input(payload):
         'rate_analysis': pick(payload.get('rate_analysis'), 'average_bpm rr_mean_ms regularity result'),
         'safety': pick(payload.get('safety'), 'level urgent'),
     }
+    if payload.get('joint_analysis'):
+        report['joint_analysis'] = payload['joint_analysis']
     if not beats:
         report['measurements']['beats'] = pick(measures.get('beats'), 'count by_type vpc_count')
     if beats.get('source') == 'edge_hgb' or str(beats.get('model_version')).lower().startswith('hgb'):
@@ -361,7 +382,7 @@ def _report_input(payload):
     return report
 
 
-def _llm(payload: dict[str, Any]) -> dict[str, Any]:
+def request_json(prompt, data, *, max_tokens=4096):
     _load_project_env()
     provider = os.environ.get('ECG_EXPLANATION_PROVIDER', 'template')
     endpoint = os.environ.get('ECG_LLM_ENDPOINT')
@@ -379,10 +400,8 @@ def _llm(payload: dict[str, Any]) -> dict[str, Any]:
         'temperature': 0.1,
         'response_format': {'type': 'json_object'},
         'messages': [
-            {'role': 'system', 'content': (
-                EXPLANATION_SYSTEM_PROMPT
-            )},
-            {'role': 'user', 'content': json.dumps(_report_input(payload), ensure_ascii=False)},
+            {'role': 'system', 'content': prompt},
+            {'role': 'user', 'content': json.dumps(data, ensure_ascii=False, allow_nan=False)},
         ],
     }
     headers = {'Content-Type': 'application/json'}
@@ -390,17 +409,49 @@ def _llm(payload: dict[str, Any]) -> dict[str, Any]:
     if provider == 'deepseek':
         if not api_key or endpoint != 'https://api.deepseek.com/chat/completions':
             raise ValueError('DeepSeek 配置无效')
-        body.update(thinking={'type': 'disabled'}, max_tokens=4096)
+        body.update(thinking={'type': 'disabled'}, max_tokens=max_tokens)
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
     req = request.Request(endpoint, data=json.dumps(body).encode('utf-8'), headers=headers, method='POST')
-    started = time.perf_counter()
-    with request.urlopen(req, timeout=float(os.environ.get('ECG_LLM_TIMEOUT', '10'))) as response:
+    timeout = float(os.environ.get('ECG_LLM_TIMEOUT', '10'))
+    try:
+        response = request.urlopen(req, timeout=timeout)
+    except URLError as exc:
+        # Retry only connection errors, never HTTP responses or TLS validation failures.
+        if (provider != 'deepseek' or isinstance(exc, HTTPError)
+                or not isinstance(exc.reason, OSError) or isinstance(exc.reason, ssl.SSLError)):
+            raise
+        time.sleep(1)
+        response = request.build_opener(request.ProxyHandler({})).open(req, timeout=timeout)
+    with response:
         content = json.loads(response.read().decode('utf-8'))
-    result = _validate_llm_result(json.loads(content['choices'][0]['message']['content']))
+    return json.loads(content['choices'][0]['message']['content']), provider, model
+
+
+def _llm(payload: dict[str, Any]) -> dict[str, Any]:
+    started = time.perf_counter()
+    prompt = EXPLANATION_SYSTEM_PROMPT
+    if payload.get('joint_analysis'):
+        prompt += (' dimensions 为七个维度的去重汇总，standard 表示全程滑窗，central 仅代表中央窗口。'
+                   '同一标签的多个来源只解释一次。conflicts 中的分歧必须提示复核，不能据此选出确定结论。'
+                   '空项表示无可用证据，不能解读为正常。中央10秒四分类仅代表该窗口，须与全程节律分开描述。CNN为逐拍主判，'
+                   'HGB只复核有效配对心拍。说明分歧和未执行项，不得合并置信度或把未知心拍当异常。')
+    family = payload.get('integrated') if payload.get('joint_analysis') else None
+    if family:
+        prompt += PROMPT
+    answer, provider, model = request_json(prompt, _report_input(payload))
+    try:
+        result = _validate_llm_result(answer)
+        sections = validate_family(answer, family) if family else None
+    except (ValueError, TypeError) as exc:
+        if not family:
+            raise
+        return _local_family(payload, type(exc).__name__)
     if not result['elderly_summary'].strip():
         raise ValueError('缺少报告摘要')
     result = {key: result[key] for key in REQUIRED_FIELDS}
+    if sections:
+        result['family_sections'] = sections
     result['summary'] = result['elderly_summary']
     safety = payload.get('safety') or {}
     if safety.get('level') in RISK_LEVELS:
@@ -411,6 +462,16 @@ def _llm(payload: dict[str, Any]) -> dict[str, Any]:
     result['api_called'] = True
     result['latency_ms'] = round((time.perf_counter() - started) * 1000, 1)
     return result
+
+
+def _local_family(payload, reason):
+    safety = payload.get('safety') or {}
+    summary = '本次云端解读未通过校验或暂时不可用。下方按您保存的测量结果逐项说明。'
+    return dict(provider='template', status='local_fallback', fallback_reason=reason,
+                summary=summary, elderly_summary=summary, diagnosis_status='not_a_diagnosis',
+                risk_level=safety.get('level', 'needs_review'), urgent_warning=safety.get('message'),
+                next_steps=[safety['message']] if safety.get('message') else [],
+                family_sections=local_sections(payload['integrated']))
 
 
 def generate_explanation(payload: dict[str, Any]) -> dict[str, Any]:
@@ -425,11 +486,16 @@ def generate_explanation(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             return _llm(payload)
         except Exception as exc:
+            if payload.get('integrated') and payload.get('joint_analysis'):
+                return _local_family(payload, type(exc).__name__)
             if os.environ.get('ECG_EXPLANATION_PROVIDER') == 'deepseek':
                 return {
                     'provider': 'deepseek', 'status': 'unavailable', 'api_called': False,
                     'summary': 'DeepSeek 解读暂不可用，请查看本地测量数据或稍后重新分析。',
-                    'fallback_reason': type(exc).__name__, 'diagnosis_status': 'not_a_diagnosis',
+                    'fallback_reason': type(exc).__name__,
+                    'network_error': type(exc.reason).__name__ if isinstance(exc, URLError) else None,
+                    'http_status': exc.code if isinstance(exc, HTTPError) else None,
+                    'diagnosis_status': 'not_a_diagnosis',
                     'risk_level': (payload.get('safety') or {}).get('level', 'needs_review'),
                 }
             result = _template(payload)

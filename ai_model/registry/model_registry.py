@@ -6,6 +6,9 @@ import importlib.metadata
 from pathlib import Path
 from typing import Any
 
+from ai_model.inference.factory import OPENECG_FOUR_CLASS
+from ai_model.inference.openecg_fourclass import READOUT_PATH, READOUT_SHA256, model_manifest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -52,7 +55,8 @@ def _edge(kind: str) -> dict[str, Any]:
 
 def model_manifests() -> dict[str, dict[str, Any]]:
     return {
-        'openecg': _openecg(), 'cnn': _edge('cnn'), 'hgb': _edge('hgb'),
+        'openecg': _openecg(), OPENECG_FOUR_CLASS: model_manifest(),
+        'cnn': _edge('cnn'), 'hgb': _edge('hgb'),
         'ensemble': {
             'name': 'CNN-H27-primary+HGB-v92-review',
             'task': 'beat_classification_review', 'status': 'configured',
@@ -72,4 +76,6 @@ def verify_model_manifests() -> dict[str, Any]:
     openecg = manifests['openecg']
     if openecg['status'] == 'available' and not openecg['asset']['sha256']:
         errors.append('OpenECG asset hash missing')
+    if _sha(READOUT_PATH) != READOUT_SHA256:
+        errors.append('OpenECG four-class readout hash mismatch')
     return {'passed': not errors, 'errors': errors, 'models': manifests}

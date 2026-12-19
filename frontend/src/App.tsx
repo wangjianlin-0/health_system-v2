@@ -8,6 +8,7 @@ import Analyze from './pages/Analyze';
 import Records from './pages/Records';
 import Family from './pages/Family';
 import FamilyCare from './pages/FamilyCare';
+import Guide from './pages/Guide';
 import Monitor from './pages/Monitor';
 
 export default function App() {
@@ -15,6 +16,7 @@ export default function App() {
   useEffect(() => {const logout=()=>setSignedIn(false); window.addEventListener('ecg:logout',logout);return()=>window.removeEventListener('ecg:logout',logout);},[]);
   if (!signedIn) return <Login onLogin={()=>setSignedIn(true)} />;
   return <Layout><Routes>
+    <Route path="/guide" element={<Guide />} />
     <Route path="/monitor" element={<Monitor />} />
     <Route path="/" element={<Dashboard />} /><Route path="/analyze" element={<Analyze />} />
     <Route path="/records" element={<Records />} /><Route path="/records/:id" element={<Analyze />} />

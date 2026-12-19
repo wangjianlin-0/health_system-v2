@@ -1,3 +1,6 @@
+import './Evidence.css';
+import type {IntegratedEvidence} from '../../services/api';
+import QualityCoach from './QualityCoach';
 import { useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import { medicalMarkdown } from './medicalMarkdown';
@@ -11,7 +14,32 @@ import {
 import Waveform from '../../components/Waveform';
 import { OutcomeBadge, OwnerTag, QualityBadge } from '../../components/badges';
 
-import { recordFindings, type Finding } from './recordFindings';
+import { beatMarker, recordFindings, type Finding } from './recordFindings';
+
+const labelNames: Record<string, string> = {
+  sinus: '窦性心律', afib: '房颤提示', afl: '房扑提示', paced: '起搏心律',
+  ventricular: '室性心律', other: '其他节律', avb: '房室传导阻滞组', bbb: '束支传导阻滞组',
+};
+function EvidenceLabels({data, dimension}: {data: IntegratedEvidence; dimension: 'rhythm' | 'conduction'}) {
+  const labels = Object.entries(data.dimensions[dimension]);
+  const distilled = data.central_source === 'openecg_distilled';
+  const origin = distilled ? '蒸馏复核' : '中央窗口';
+  const scope = data.central_window?.join('–');
+  const conflict = data.conflicts.some(item => item.dimension === dimension);
+  const available = [data.central_status, data.standard_status].includes('classified');
+  return <article className="analysis-result-model">
+    <span>{dimension === 'rhythm' ? '心律分析' : '传导筛查'}{conflict && <b className="evidence-flag">需复核</b>}</span>
+    {distilled && dimension === 'rhythm' && data.central_status !== 'classified' && <small>蒸馏复核未完成</small>}
+    {labels.length ? labels.map(([code, sources]) => <div key={code} className="evidence-label">
+      <b>{labelNames[code] ?? code}</b>
+      <small>{sources.map(s => s === 'standard' ? '全程滑窗' : scope ? origin + ' ' + scope + ' 秒' : origin).join(' · ')}</small>
+    </div>) : available && dimension === 'conduction' && !conflict ? <>
+      <strong style={{color: '#16734e'}}>未见明显异常</strong>
+      <p>本次筛查结果仅供参考</p>
+    </> : <><strong>暂无可用结果</strong>
+      <p>{available ? '仅限模型覆盖的类别和窗口' : '本次未取得有效分类'}</p></>}
+  </article>;
+}
 
 type TermAnswer = {error: string} | {
   content: string; cached: boolean; sources: {index: number; title: string; url: string}[];
@@ -110,11 +138,26 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
   const quality = result.quality;
   const detail = prediction.explanation_detail;
   const findings = recordFindings(result);
+  const integrated = prediction.evidence?.integrated;
+  const dimensions = integrated?.dimensions;
+  const intervals = dimensions?.intervals_ms ?? prediction.intervals_ms ?? {};
+  const timing = [['PR', intervals.pr], ['QRS', intervals.qrs_duration], ['QT', intervals.qt],
+    ['P', intervals.p_duration], ['T', intervals.t_duration]].filter(([, v]) => typeof v === 'number' && v > 0);
+  const beatConflict = integrated?.conflicts.find(c => c.dimension === 'beats');
   const beatAnalysis = result.beat_analysis;
   const rhythmAnalysis = result.rhythm_analysis;
+  const center = prediction.joint_analysis?.central_fourclass;
+  const review = prediction.joint_analysis?.beat_review;
+  const joint = result.model_type === 'openecg_fourclass_cnn';
+  const fourClass = joint || result.model_type === 'openecg_fourclass';
+  const rhythmTitle = fourClass ? '中央窗口 · OpenECG 四分类' : '整段节律 · OpenECG';
+  const rhythmLabel = fourClass ? prediction.display_label ?? '未获得分类' : rhythmAnalysis?.status === 'classified' ? rhythmAnalysis.primary : '未获得分类';
+  const scope = prediction.analysis_scope;
+  const fourClassWindow = fourClass && scope?.start_sec != null && scope.end_sec != null
+    ? `${scope.start_sec.toFixed(2)}–${scope.end_sec.toFixed(2)} 秒` : null;
   const rateAnalysis = result.rate_analysis;
   const peakHeartRate = result.r_peak_analysis?.heart_rate;
-  const reportedRr = rateAnalysis?.rr_mean_ms ?? prediction.heart_rate?.rr_mean_ms ?? peakHeartRate?.rr_mean_ms;
+  const reportedRr = dimensions?.rate.rr_mean_ms ?? rateAnalysis?.rr_mean_ms ?? prediction.heart_rate?.rr_mean_ms ?? peakHeartRate?.rr_mean_ms;
   const reportedRegularity = rateAnalysis?.regularity ?? prediction.heart_rate?.regularity ?? peakHeartRate?.regularity;
   const hasRegularity = reportedRegularity === 'regular' || reportedRegularity === 'irregular';
   const savedBeats = beatAnalysis?.source === 'openecg_fallback' ? beatAnalysis.events : undefined;
@@ -128,31 +171,16 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
     regularity === 'irregular' ? '不规则' : '无法判断';
   const respirationAnalysis = result.respiration_analysis;
   const safety = result.safety;
-  const qualityReasonLabels: Record<string, string> = {
-    record_too_short: '记录时长过短',
-    empty_signal: '没有检测到有效信号',
-    flatline: '波形存在较长平直片段',
-    lead_off_suspected: '疑似电极脱落或接触不良',
-    status_frame_abnormal: '采集设备状态帧异常',
-    rpeak_detection_unreliable: '心拍定位结果不一致',
-  };
-  const qualityReasons = [...(quality.reasons ?? [])];
-  if (quality.status === 'insufficient' && qualityReasons.length === 0) {
-    for (const code of quality.reason_codes ?? []) {
-      if (qualityReasonLabels[code]) qualityReasons.push(qualityReasonLabels[code]);
-    }
-  }
-  const visibleQualityWarnings = quality.status === 'insufficient'
-    ? qualityReasons
-    : quality.warnings ?? [];
+  const [coachId, setCoachId] = useState<string | null>(null);
+  const coachOpen = coachId === record.id;
   const owned = record.owned !== false;
   const rhythmClassified = rhythmAnalysis?.status === 'classified' || prediction.rhythm_model?.status === 'classified';
-  const modelMissing = prediction.status === 'model_unavailable' && !rhythmClassified;
+  const modelMissing = prediction.status === 'model_unavailable' && !rhythmClassified
+    && center?.status !== 'classified' && review?.cnn_status !== 'classified';
   const [exporting, setExporting] = useState('');
   const [imageExport, setImageExport] = useState(false);
   const [actionError, setActionError] = useState('');
   const [reanalyzing, setReanalyzing] = useState(false);
-  const [nextModel, setNextModel] = useState('');
   const [note, setNote] = useState(record.note ?? '');
   const [noteSaving, setNoteSaving] = useState(false);
   const [noteMessage, setNoteMessage] = useState('');
@@ -202,7 +230,7 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
     setReanalyzing(true);
     setActionError('');
     try {
-      const task = await post<AnalysisTask>(`/records/${record.id}/reanalyze`, nextModel ? {model_type: nextModel} : {});
+      const task = await post<AnalysisTask>(`/records/${record.id}/reanalyze`, {model_type: 'all'});
       navigate('/analyze?task=' + task.id);
     } catch (caught) {
       setActionError((caught as Error).message);
@@ -229,8 +257,8 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
     }
   }
 
-  const bpm = prediction.heart_rate?.bpm ?? record.heart_rate_bpm ?? null;
-  const beatCounts = beatAnalysis?.counts ?? prediction.beats?.by_type ?? {};
+  const beatCounts = dimensions && Object.keys(dimensions.beats.counts).length
+    ? dimensions.beats.counts : beatAnalysis?.counts ?? prediction.beats?.by_type ?? {};
   const beatModelVersion = beatAnalysis?.model_version ?? prediction.model_version ?? record.model_version ?? '';
   const usesMergedVfClass = /^hgb/i.test(beatModelVersion);
   const ventricularCode = usesMergedVfClass ? 'VF' : 'V';
@@ -257,10 +285,9 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
   const beatMarkers = sourceEvents.flatMap(event => {
     const time = event.time_sec ?? (event.sample != null ? event.sample / result.sample_rate_hz : null);
     if (time == null || !Number.isFinite(time)) return [];
-    const label = event.label.toUpperCase();
-    const normal = label === 'N' || label.includes('NORMAL');
-    return [{time_sec: time, label: normal ? 'N' : event.label, kind: normal ? 'normal' as const : 'attention' as const}];
+    return [{time_sec: time, ...beatMarker(event.label, usesMergedVfClass)}];
   });
+  const unclassified = beatMarkers.filter(marker => marker.kind === 'unknown').length;
   const orderedBeatMarkers = [...beatMarkers].sort((first, second) => first.time_sec - second.time_sec);
   const abnormalRows = orderedBeatMarkers.flatMap((event, index) => {
     if (event.kind !== 'attention') return [];
@@ -305,7 +332,7 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
         <p className="eyebrow">记录详情</p>
         <h1>{timeText(record.created_at)}</h1>
         <p className="detail-sub">
-          <QualityBadge status={record.quality_status ?? quality.status} score={record.quality_score ?? quality.score} />
+          <QualityBadge status={record.quality_status ?? quality.status} />
           <OutcomeBadge outcome={prediction.status} />
           <OwnerTag name={record.owner_username} />
         </p>
@@ -322,10 +349,6 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
           <button className="secondary" disabled={Boolean(exporting)} onClick={() => void downloadRaw()}>
             {exporting === 'raw' ? '下载中…' : '下载原件'}
           </button>}
-        {owned && <select aria-label="重新分析使用的模型" value={nextModel} onChange={event => setNextModel(event.target.value)}>
-          <option value="">沿用原模型</option><option value="cnn">CNN H27</option><option value="hgb">HGB v92</option><option value="ensemble">CNN + HGB复核</option>
-          <option value="openecg">OpenECG</option><option value="none">仅信号检查</option>
-        </select>}
         {owned && <button className="secondary" disabled={reanalyzing} onClick={() => void reanalyze()}>
           {reanalyzing ? '提交中…' : '重新分析'}
         </button>}
@@ -344,21 +367,21 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
 
     <div className="analysis-result-cards">
       <div className="analysis-result-primary-row">
+      {integrated ? <EvidenceLabels data={integrated} dimension="rhythm" /> :
       <article className={ventricularBeats > 0 ? 'analysis-result-risk' : 'analysis-result-calm'}>
         <span>{ventricularBeats > 0 ? '模型筛查提示 · 需结合症状评估' : '模型筛查结果'}</span>
         <strong>{ventricularBeats > 0
           ? `${usesMergedVfClass ? 'VF 合并类' : '室性早搏'}标记 ${ventricularBeats} 拍`
-          : prediction.label ?? '未产生分类结论'}</strong>
+          : prediction.display_label ?? prediction.label ?? '未产生分类结论'}</strong>
         <p>{ventricularBeats > 0 && beatTotal > 0
           ? `逐拍分类标记占本次检测心拍的 ${(ventricularBeats / beatTotal * 100).toFixed(1)}%。模型标记不等同于临床诊断。`
           : prediction.explanation || '模型输出用于辅助回顾，不构成临床诊断。'}</p>
-      </article>
-      <article className="analysis-result-rate">
-        <span>平均心率 <small>参考 60–100</small></span>
-        <strong>{bpm == null ? '—' : bpm} <small>次/分</small></strong>
-        <p>节律 {regularityText}{rrMeanMs != null ? ` · RR ${Math.round(rrMeanMs)} ms` : ''}</p>
-      </article>
-      <article className="analysis-result-beats"><span>心拍分类分布 · 共 {beatTotal} 拍</span>
+      </article>}
+      {fourClass && !joint ? <article className="analysis-result-rate">
+        <span>心拍形态 · 仅定位</span><strong>{result.r_peak_analysis?.count ?? 0} <small>拍</small></strong>
+        <p>通过 R 峰定位计算心率与 RR 间期</p>
+      </article> : <article className="analysis-result-beats"><span>{joint && "CNN H27 · "}心拍形态 · 共 {beatTotal} 拍{beatConflict && <b className="evidence-flag">需复核</b>}</span>
+        {ventricularBeats > 0 && !usesMergedVfClass && <b className="pvc-screen-badge">疑似室性早搏 · {ventricularBeats} 拍</b>}
         <div className="analysis-class-bar" aria-hidden="true">
           {beatClasses.map(({code, count}) =>
             <i key={code} style={{width: `${count / Math.max(beatTotal, 1) * 100}%`}} />)}
@@ -366,36 +389,43 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
         <div className="analysis-beat-counts">
           {beatClasses.map(({code, count}) => <strong key={code}><span>{code}</span><b>{count}</b></strong>)}
         </div>
-        <p>分类计数仅适用于本次信号与所选模型</p></article>
+        <p>{beatAnalysis?.status === 'r_peak_only' ? '仅定位心拍，未获得分类' :
+          beatAnalysis?.status === 'model_unavailable' || beatAnalysis?.status === 'skipped_quality' ? '未获得逐拍分类' :
+          dimensions?.beats.counts.unknown ? '未分类 ' + dimensions.beats.counts.unknown + ' 拍，不计入异常' :
+          joint && beatAnalysis?.source !== 'edge_cnn' ? 'CNN 未返回逐拍分类，心拍位置仅供参考' : '分类计数仅适用于本次信号与所选模型'}</p></article>}
       </div>
-      <div className="analysis-result-secondary-row">
-      {rhythmAnalysis && <article className="analysis-result-model">
-        <span>整段节律 · OpenECG</span><strong>{rhythmAnalysis.primary}</strong>
-        <p>{rhythmAnalysis.confidence == null ? '未提供置信度' : `置信度 ${(rhythmAnalysis.confidence * 100).toFixed(0)}%`} · {rhythmAnalysis.model_version ?? 'OpenECG'}</p>
+      <div className={'analysis-result-secondary-row' + (integrated ? ' evidence-secondary' : '')}>
+      {integrated && <>
+        <EvidenceLabels data={integrated} dimension="conduction" />
+        <article className="analysis-result-model">
+          <span>心电间期 · 毫秒</span>
+          {timing.length ? <div className="evidence-times">{timing.map(([key,value]) =>
+            <span key={key}>{key} <b>{Math.round(Number(value))}</b></span>)}</div> : <strong>暂无测量值</strong>}
+          <p>OpenECG 代表窗口</p>
+        </article>
+      </>}
+      {!integrated && rhythmAnalysis && <article className="analysis-result-model">
+        <span>{rhythmTitle}</span><strong>{rhythmLabel}</strong>
+        {fourClass ? <p>{fourClassWindow ?? '无分类窗口'}</p>
+          : <p>{rhythmAnalysis.confidence == null ? '未提供置信度' : `置信度 ${(rhythmAnalysis.confidence * 100).toFixed(0)}%`} · {rhythmAnalysis.model_version ?? 'OpenECG'}</p>}
       </article>}
-      {respirationAnalysis && <article className="analysis-result-model">
-        <span>呼吸阻抗</span><strong>{respirationAnalysis.rate_bpm == null ? '未获得呼吸率' : `${respirationAnalysis.rate_bpm} 次/分`}</strong>
-        <p>{respirationAnalysis.cycle_count ?? 0} 个周期 · 长间隔 {respirationAnalysis.pause_candidates.length}</p>
+      {!integrated && center && <article className="analysis-result-model">
+        <span>中央 10 秒 · OpenECG 四分类</span>
+        <strong>{center.display_label || '未获得分类'}</strong>
+        <p>{center.analysis_scope ? `${center.analysis_scope.start_sec}–${center.analysis_scope.end_sec} 秒 · 仅代表该窗口` : '请检查时长、采样率和信号质量'}</p>
       </article>}
       <article className={`analysis-result-quality-card ${quality.status === 'insufficient' ? 'analysis-result-quality-fail' : ''}`}>
         <span>信号质量 <QualityBadge status={quality.status} /></span>
-        <strong>{quality.score == null ? '—' : `${quality.score.toFixed(1)} / 100`}</strong>
-        <p>{quality.grade ?? quality.status}{quality.metrics?.snr?.db != null ? ` · SNR ${quality.metrics.snr.db.toFixed(1)} dB` : ''}</p>
-        {(visibleQualityWarnings.length > 0 || quality.status === 'insufficient') && <details className="quality-reason-details">
-          <summary>{quality.status === 'insufficient' ? '查看未通过原因' : `查看质量提示（${visibleQualityWarnings.length}）`}</summary>
-          <div className="quality-reason-list">
-            <b>{quality.status === 'insufficient' ? '检测原因' : '质量提示'}</b>
-            {visibleQualityWarnings.length > 0
-              ? <ul>{visibleQualityWarnings.map((reason, index) => <li key={`${reason}-${index}`}>{reason}</li>)}</ul>
-              : <p>未返回具体原因，请检查信号波形和采集设备。</p>}
-            {quality.status === 'insufficient' && <p className="quality-retry-guidance">
-              {quality.guidance?.[0] ?? '请检查电极贴合和设备连接，保持静止后重新测量。'}
-            </p>}
-          </div>
-        </details>}
+        <p><strong className="quality-grade">{quality.grade ?? quality.status}</strong>{quality.metrics?.snr?.db != null ? ` · SNR ${quality.metrics.snr.db.toFixed(1)} dB` : ''}</p>
+        <button type="button" className="coach-toggle" aria-expanded={coachOpen} aria-controls="quality-coach"
+                onClick={() => setCoachId(coachOpen ? null : record.id)}>
+          {coachOpen ? '收起质量教练 ↑' : '质量教练 ↓'}
+        </button>
       </article>
       </div>
     </div>
+
+    {coachOpen && <QualityCoach key={record.id} id={record.id} quality={quality} close={() => setCoachId(null)} />}
 
     <div className="analysis-detail-tabs" role="tablist" aria-label="分析详情分页">
       <button role="tab" aria-selected={detailTab === 'overview'} className={detailTab === 'overview' ? 'selected' : ''}
@@ -423,7 +453,7 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
         <button className="secondary" onClick={() => jumpToAbnormal(1)}>定位下一个 →</button>
         <small>{selectedAbnormal == null ? '—' : selectedAbnormal + 1} / {abnormalRows.length}</small>
       </div>}
-      <p className="analysis-window-caption">窗口 {windowStart.toFixed(1)}–{windowEnd.toFixed(1)} 秒 · 红色标记为非 N 类逐拍结果</p>
+      <p className="analysis-window-caption">窗口 {windowStart.toFixed(1)}–{windowEnd.toFixed(1)} 秒 · 红色标记为已分类的非 N 类心拍{unclassified > 0 && ` · 灰点为未分类心拍（全程 ${unclassified} 拍），不计入异常`}</p>
       <Waveform values={displayedWaveform} duration={Math.max(windowEnd - windowStart, 0.01)}
         offset={windowStart} unit={result.unit ?? 'mV'} markers={beatMarkers} />
       <div className="analysis-minimap-wrap">
@@ -458,7 +488,7 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
               <td>{event.bpm == null ? '—' : `${event.bpm} BPM`}</td>
               <td><button className="analysis-locate-button" onClick={() => locateAbnormal(index)}>查看波形 →</button></td>
             </tr>)}</tbody>
-          </table></div> : <p className="analysis-empty-events">当前没有可显示的异常心拍事件。</p>}
+          </table></div> : <p className="analysis-empty-events">{unclassified && unclassified === beatMarkers.length ? '仅定位到心拍，未获得逐拍分类。' : '当前没有可显示的异常心拍事件。'}</p>}
         </section>
         <section className="analysis-metadata-panel">
           <h2>采集参数与技术元数据</h2>
@@ -469,30 +499,34 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
         <summary>查看模型计算与风险规则详情</summary>
         {(beatAnalysis || rhythmAnalysis || rateAnalysis || respirationAnalysis || safety) &&
           <section className="multimodel-panel">
-            <p className="eyebrow">多模型联合分析</p><h2>OpenECG 节律 + CNN/HGB 心拍</h2>
+            <p className="eyebrow">多模型联合分析</p><h2>{joint ? 'OpenECG 四分类 + CNN H27 联合分析' : 'OpenECG 节律 + CNN/HGB 心拍'}</h2>
             <div className="analysis-card-grid">
-              {rhythmAnalysis && <article className="analysis-card"><span className="analysis-kicker">整段节律 · OpenECG</span><strong>{rhythmAnalysis.primary}</strong>
-                <p>置信度：{rhythmAnalysis.confidence == null ? '—' : `${(rhythmAnalysis.confidence * 100).toFixed(0)}%`}</p><p>模型：{rhythmAnalysis.model_version ?? '—'}</p></article>}
+              {rhythmAnalysis && <article className="analysis-card"><span className="analysis-kicker">{rhythmTitle}</span><strong>{rhythmLabel}</strong>
+                {fourClass ? <p>分析窗口 {fourClassWindow ?? '—'}</p>
+                  : <p>置信度：{rhythmAnalysis.confidence == null ? '—' : `${(rhythmAnalysis.confidence * 100).toFixed(0)}%`}</p>}
+                <p>模型：{rhythmAnalysis.model_version ?? '—'}</p></article>}
               {beatAnalysis && <article className="analysis-card"><span className="analysis-kicker">逐心拍 · {beatAnalysis.source}</span><strong>{beatAnalysis.total} 个心拍</strong>
                 <p>{beatClasses.map(({code, count}) => `${code} ${count}`).join(' · ')}</p><p>状态：{beatAnalysis.status}</p></article>}
               {rateAnalysis && <article className="analysis-card"><span className="analysis-kicker">心率与 RR</span><strong>{rateAnalysis.average_bpm == null ? '未获得' : `${rateAnalysis.average_bpm} 次/分`}</strong>
                 <p>规则性：{regularityText}</p><p>平均 RR：{rrMeanMs == null ? '—' : `${rrMeanMs} ms`}</p></article>}
               {respirationAnalysis && <article className="analysis-card"><span className="analysis-kicker">呼吸阻抗</span><strong>{respirationAnalysis.rate_bpm == null ? '未获得呼吸率' : `${respirationAnalysis.rate_bpm} 次/分`}</strong>
-                <p>分析器：{respirationAnalysis.provider}</p><p>周期 {respirationAnalysis.cycle_count ?? 0} · 长间隔 {respirationAnalysis.pause_candidates.length}</p></article>}
+                <p>分析器：{respirationAnalysis.provider}</p><p>周期 {respirationAnalysis.cycle_count ?? 0} · 长间隔 {respirationAnalysis.pause_candidates?.length ?? 0}</p></article>}
               {safety && <article className={`analysis-card safety-${safety.level}`}><span className="analysis-kicker">固定安全规则</span><strong>{safety.level}</strong><p>{safety.message}</p></article>}
             </div>
             {beatAnalysis?.limitations?.map(item => <p className="hint" key={item}>{item}</p>)}
           </section>}
         {modelMissing && <p className="notice notice-info"><strong>本次只完成信号检查，没有做 AI 分类。</strong> {prediction.explanation}</p>}
         {!modelMissing && rhythmClassified && beatAnalysis?.status === 'model_unavailable' && <p className="notice notice-info">已完成 OpenECG 节律分析，本次未进行 CNN/HGB 逐拍分类。</p>}
-        {!modelMissing && prediction.status === 'skipped_quality' && <p className="notice">信号质量不足，本次未做分类。{prediction.explanation}</p>}
+        {!modelMissing && prediction.status === 'skipped_quality' && <p className="notice">
+          {fourClass ? prediction.explanation : `信号质量不足，本次未做分类。${prediction.explanation}`}
+        </p>}
         {!modelMissing && prediction.status !== 'skipped_quality' && !prediction.label && <p className="notice">{prediction.explanation || '本记录未产生分类结论。'}</p>}
       </details>
     </div>}
 
     {detailTab === 'notes' && <div className="analysis-tab-content analysis-notes-layout">
       {safety?.urgent && <p className="notice" role="alert">{safety.message}</p>}
-      {!safety?.urgent && detail?.provider !== 'deepseek' && <div className="care-advice-grid">
+      {!safety?.urgent && !detail?.family_sections && detail?.provider !== 'deepseek' && <div className="care-advice-grid">
         <section><h2>长辈当下照护要点</h2><ul>
           <li>先静坐或半卧位休息 15 分钟，避免急起急走与劳累。</li>
           <li>暂时停饮浓茶、咖啡，保持情绪平稳、呼吸均匀。</li>
@@ -515,11 +549,14 @@ export default function RecordDetail({record, onDelete, onBack, deleting}: {
       {!modelMissing && detail?.elderly_summary && <div className="plain-summary">
         <span>先看结论</span><p style={{whiteSpace: 'pre-line'}}>{detail.elderly_summary}</p>
       </div>}
-      {findings.length > 0 && <>
-        <h3>本次数据与解读</h3>
+      {detail?.family_sections?.map(row => <article className="family-explanation" key={row.key}>
+        <h3>{row.title}</h3><p>{row.text}</p>
+      </article>)}
+      {findings.length > 0 && <details open={!detail?.family_sections?.length}>
+        <summary>本次数据与医学术语查询</summary>
         <p className="hint">以下为本地分析结果。展开的医学解释仅供科普，不构成诊断。</p>
         {findings.map(item => <EvidenceRow key={record.id + ':' + item.name} finding={item} />)}
-      </>}
+      </details>}
       {detail && !modelMissing && <>
       {detail.professional_interpretation && <><h3>专业解释</h3><p>{detail.professional_interpretation}</p></>}
       {detail.condition_education?.length ? <div className="condition-education">

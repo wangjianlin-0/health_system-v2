@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  RecordPage, RecordTrends, downloadFile, localTimezone, request,
+  RecordPage, RecordTrends, downloadFile, localTimezone, modelDisplay, recordSourceLabel, request,
 } from '../services/api';
 import HistoryAdvice from '../components/HistoryAdvice';
 import TrendChart from '../components/TrendChart';
@@ -26,6 +26,7 @@ export default function Records() {
   const [search, setSearch] = useSearchParams();
   const page = Math.max(1, Number(search.get('page') ?? '1') || 1);
   const shared = search.get('shared') === 'true';
+  const view = search.get('view') === 'overview' ? 'overview' : !shared && search.get('view') === 'advice' ? 'advice' : 'records';
   const range = search.get('range') ?? '30';
   const quality = search.get('quality') ?? '';
   const rawSize = Number(search.get('size') ?? '10');
@@ -42,6 +43,7 @@ export default function Records() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError('');
     setError('');
     const params = new URLSearchParams({
       page: String(page), page_size: String(size), shared: String(shared),
@@ -115,10 +117,17 @@ export default function Records() {
       {!shared && <button className="records-clear" onClick={() => update({from: null, to: null, status: 'all', range: '30', page: '1'})}>清除筛选</button>}
     </div>
 
+    <div className="records-view-tabs" role="tablist" aria-label="历史记录视图">
+      <button type="button" role="tab" aria-selected={view === 'records'} className={view === 'records' ? 'selected' : ''} onClick={() => update({view: 'records'})}>记录明细</button>
+      <button type="button" role="tab" aria-selected={view === 'overview'} className={view === 'overview' ? 'selected' : ''} onClick={() => update({view: 'overview'})}>趋势概览</button>
+      {!shared && <button type="button" role="tab" aria-selected={view === 'advice'} className={view === 'advice' ? 'selected' : ''} onClick={() => update({view: 'advice'})}>个人观察与建议</button>}
+    </div>
+    {view === 'overview' && <p role="status">{loading ? '加载中…' : error}</p>}
+    {view === 'overview' && <>
     <div className="records-overview">
       <div className="records-trend-panel">
         <div className="records-trend-heading">
-          <div><h2>静息心率趋势折线图</h2><span>正常区间 60–100 BPM · 虚线为长期趋势基线</span></div>
+          <div><h2>心率趋势折线图</h2><span>正常区间 60–100 BPM · 虚线为长期趋势基线</span></div>
           <div className="range-pills" aria-label="趋势时间范围">
             <button className={range === '7' ? 'selected' : ''} onClick={() => update({range: '7', page: '1'})}>过去一周（7天）</button>
             <button className={range === '30' ? 'selected' : ''} onClick={() => update({range: '30', page: '1'})}>过去一月（30天）</button>
@@ -134,13 +143,16 @@ export default function Records() {
         <p className="trend-caption"><strong>趋势观察</strong> 所示为每日平均心率，测量间隔和身体活动可能影响读数。</p>
       </div>
       <div className="records-status-grid">
-        <article className="status-card status-ok"><span>正常记录</span><strong>{Math.max(0, (summary?.total ?? 0) - (summary?.insufficient ?? 0))}<small>次</small></strong><p>基础信号检查通过</p></article>
+        <article className="status-card status-ok"><span>基础检查通过</span><strong>{Math.max(0, (summary?.total ?? 0) - (summary?.insufficient ?? 0))}<small>次</small></strong><p>仅反映信号质量</p></article>
         <article className="status-card status-watch"><span>质量待留意</span><strong>{attentionCount}<small>次</small></strong><p>可在静息状态下复测</p></article>
         <article className="status-card status-advice"><span>有心率数据</span><strong>{summary?.heart_rate_days ?? 0}<small>天</small></strong><p>用于观察个人变化</p></article>
-        <article className="status-card status-info"><span>筛选范围</span><strong>{days}<small>天</small></strong><p>可调整下方时间范围</p></article>
+        <article className="status-card status-info"><span>筛选范围</span><strong>{days}<small>天</small></strong><p>可调整上方时间范围</p></article>
       </div>
     </div>
 
+    </>}
+    {view === 'advice' && !shared && <div className="records-advice-page"><p className="eyebrow">近期记录解读</p><HistoryAdvice refresh={refresh} /></div>}
+    {view === 'records' && <>
     <div className="filter-bar records-filters">
       <label className="inline">时间范围
         <select value={range} onChange={event => update({range: event.target.value, page: '1'})}>
@@ -168,8 +180,6 @@ export default function Records() {
         <button className="secondary" onClick={() => update({quality: null, range: '30', shared: null, page: '1'})}>重置筛选</button>}
     </div>
 
-    {!shared && <details className="advice-drawer"><summary>个人观察与建议</summary><HistoryAdvice refresh={refresh} /></details>}
-
     <p role="status">{loading ? '加载中…' : error}</p>
 
     {!loading && !error && data && <>
@@ -186,13 +196,15 @@ export default function Records() {
       <div className="record-list records-archive">
         {visibleItems.map(record => <div className="record-row" key={record.id}>
           <div className="record-main">
-            <span>{new Date(record.created_at).toLocaleString()}</span>
-            <small className="mono">{record.id}</small>
+            <strong className="record-title" title={record.title}>{record.title}</strong>
+            <span className="record-model-tag">{modelDisplay(record.model_version, record.model_type)}</span>
+            <small className="record-date">{new Date(record.created_at).toLocaleString()}</small>
+            <small className="mono record-identifier">{record.id}</small>
             {shared && <span className="owner-tag">{record.owner_username ?? '已共享'}</span>}
           </div>
           <div className="record-quality">
-            <QualityBadge status={record.quality_status} score={record.quality_score} />
-            {record.source && <span className="badge badge-muted">{record.source}</span>}
+            <QualityBadge status={record.quality_status} />
+            {record.source && <span className="badge badge-muted">{recordSourceLabel(record.source)}</span>}
           </div>
           <span className="record-metric">{record.duration_sec == null ? '—' : `${record.duration_sec.toFixed(1)} s`}</span>
           <span className="record-metric">{record.heart_rate_bpm == null ? '—' : `${record.heart_rate_bpm} 次/分`}</span>
@@ -214,6 +226,7 @@ export default function Records() {
         <span>第 {page} / {data.pages} 页，共 {data.total} 条</span>
         <button disabled={page >= data.pages} onClick={() => update({page: String(page + 1)})}>下一页</button>
       </div>}
+    </>}
     </>}
   </section>;
 }

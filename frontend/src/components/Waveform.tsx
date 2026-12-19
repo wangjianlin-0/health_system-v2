@@ -22,13 +22,17 @@ export function decimate(values: number[], buckets: number): number[] {
   return output;
 }
 
-export default function Waveform({values = [], points, duration, unit, offset = 0, markers = []}: {
+export default function Waveform({values = [], points, duration, unit, offset = 0, markers = [],
+  label = '心电波形', valueDecimals = 3, samplingNote}: {
   values?: number[];
   points?: WaveformPoint[];
   duration: number;
   unit: string;
   offset?: number;
-  markers?: {time_sec: number; label: string; kind?: 'normal' | 'attention'}[];
+  markers?: {time_sec: number; label: string; kind?: 'normal' | 'attention' | 'unknown'}[];
+  label?: string;
+  valueDecimals?: number;
+  samplingNote?: string;
 }) {
   const gridId = useId();
   const fromWindow = Boolean(points && points.length);
@@ -58,7 +62,9 @@ export default function Waveform({values = [], points, duration, unit, offset = 
     if (point.v > max) max = point.v;
   }
   const span = max - min || 1;
-  const left = 44;
+  const minLabel = min.toFixed(valueDecimals);
+  const maxLabel = max.toFixed(valueDecimals);
+  const left = Math.max(44, Math.max(minLabel.length, maxLabel.length) * 6 + 8);
   const right = 964;
   const top = 26;
   const bottom = 198;
@@ -76,7 +82,7 @@ export default function Waveform({values = [], points, duration, unit, offset = 
 
   return <figure>
     <svg viewBox="0 0 1000 240" role="img"
-         aria-label={`心电波形，${offset.toFixed(2)} 到 ${(offset + duration).toFixed(2)} 秒，${source.length} 个绘制点`}>
+         aria-label={`${label}，${offset.toFixed(2)} 到 ${(offset + duration).toFixed(2)} 秒，${source.length} 个绘制点`}>
       <defs>
         <pattern id={gridId} width="50" height="40" patternUnits="userSpaceOnUse">
           <path d="M 50 0 L 0 0 0 40" fill="none" stroke="#dce8e3" />
@@ -93,19 +99,19 @@ export default function Waveform({values = [], points, duration, unit, offset = 
                               fill="#df46531a" />}
           <circle cx={markerX} cy={top + 8} r={attention ? 3.5 : 2.4}
                   fill={attention ? '#d43e50' : '#77859a'} />
-          <text x={markerX} y={top - 3} textAnchor="middle"
-                className={attention ? 'wave-beat-label is-attention' : 'wave-beat-label'}>{marker.label}</text>
+          {marker.kind !== 'unknown' && <text x={markerX} y={top - 3} textAnchor="middle"
+                className={attention ? 'wave-beat-label is-attention' : 'wave-beat-label'}>{marker.label}</text>}
         </g>;
       })}
       <polyline points={coordinates} fill="none" stroke="#157a70" strokeWidth="1.3" />
-      <text x={left - 6} y={top + 4} textAnchor="end" className="wave-label">{max.toFixed(3)}</text>
-      <text x={left - 6} y={bottom} textAnchor="end" className="wave-label">{min.toFixed(3)}</text>
+      <text x={left - 6} y={top + 4} textAnchor="end" className="wave-label">{maxLabel}</text>
+      <text x={left - 6} y={bottom} textAnchor="end" className="wave-label">{minLabel}</text>
       <text x={left} y={224} textAnchor="start" className="wave-label">{startLabel}</text>
       <text x={right} y={224} textAnchor="end" className="wave-label">{endLabel}</text>
     </svg>
     <figcaption>
-      窗口 {startLabel}–{endLabel} · 幅值 {min.toFixed(3)}–{max.toFixed(3)} {unit}
-      {fromWindow ? ' · 服务端按窗口返回包络极值' : ' · 按像素桶保留极值，避免漏掉尖峰'}
+      窗口 {startLabel}–{endLabel} · 幅值 {minLabel}–{maxLabel} {unit}
+      {' · ' + (samplingNote ?? (fromWindow ? '服务端按窗口返回包络极值' : '按像素桶保留极值，避免漏掉尖峰'))}
     </figcaption>
   </figure>;
 }

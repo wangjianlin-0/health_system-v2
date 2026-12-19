@@ -165,3 +165,21 @@ def test_invalid_llm_json_falls_back_to_template(monkeypatch):
     assert result['provider'] == 'template'
     assert result['api_called'] is False
     assert 'fallback_reason' in result
+
+
+def test_deepseek_reconnect(monkeypatch):
+    import io
+    import json
+    from types import SimpleNamespace
+    import ai_model.explanation.generator as g
+    monkeypatch.setenv('ECG_EXPLANATION_PROVIDER', 'deepseek')
+    monkeypatch.setenv('DEEPSEEK_API_KEY', 'test-key')
+    monkeypatch.delenv('ECG_LLM_ENDPOINT', raising=False)
+    monkeypatch.setattr(g.time, 'sleep', lambda _: None)
+    def offline(*args, **kwargs):
+        raise g.URLError(ConnectionResetError())
+    def online(req, timeout):
+        return io.BytesIO(json.dumps({'choices': [{'message': {'content': '{}'}}]}).encode())
+    monkeypatch.setattr(g.request, 'urlopen', offline)
+    monkeypatch.setattr(g.request, 'build_opener', lambda _: SimpleNamespace(open=online))
+    assert g.request_json('test', {})[0] == {}

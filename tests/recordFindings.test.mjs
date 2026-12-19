@@ -30,3 +30,13 @@ test('rhythm and beat evidence can coexist', () => {
   assert.deepEqual(recordFindings({...result,rhythm_analysis,beat_analysis}).map(r=>r.name),
     ['窦性心律','束支传导阻滞','室性早搏','室上性早搏']);
 });
+
+import {beatMarker} from '../frontend/src/features/analyze/recordFindings.ts';
+test('unclassified peaks have no label or alert', () => {
+  for (const label of ['unknown', 'UNCLASSIFIED', 'untyped', 'Q', '']) {
+    assert.deepEqual(beatMarker(label), {label:'',kind:'unknown'});
+  }
+  assert.equal(beatMarker('normal').kind, 'normal');
+  assert.equal(beatMarker('pvc',true).label, 'VF');
+  for (const label of ['pac','pvc','fusion','S','V','F']) assert.equal(beatMarker(label).kind,'attention');
+});

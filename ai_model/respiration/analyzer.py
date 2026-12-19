@@ -23,6 +23,12 @@ class RespirationAnalyzer:
                 'pause_candidates': [],
                 'calibrated_ohm': False,
             }
+        if min(samples) == max(samples):
+            return {
+                'available': False, 'status': 'insufficient', 'provider': 'none',
+                'rate_bpm': None, 'cycle_count': 0, 'pause_candidates': [],
+                'calibrated_ohm': False,
+            }
         if self.provider in ('', 'none', 'local'):
             return self._fallback(local, 'local_rules')
         try:

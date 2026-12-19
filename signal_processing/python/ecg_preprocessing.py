@@ -18,6 +18,18 @@ def _ads_raw_to_mv(raw):
     return (raw - ADS_ZERO) * ADS_LSB_MV
 
 
+def respiration_signal(samples, sample_rate_hz):
+    """Represent ADS1292R respiration samples in relative ADC counts."""
+    if not len(samples):
+        return {}
+    center = float(np.median(samples))
+    return {
+        'respiration_waveform': [value - center for value in samples],
+        'respiration_sample_rate_hz': float(sample_rate_hz),
+        'respiration_unit': 'adc_counts_relative',
+    }
+
+
 def parse_csv(text, sample_rate_hz):
     rows = list(csv.reader(io.StringIO(text)))
     if not rows:
@@ -63,11 +75,7 @@ def parse_csv(text, sample_rate_hz):
                                'lsb_mV': ADS_LSB_MV, 'input_column': 'ecg_raw'}}
         if status_frames:
             result['status_frames'] = status_frames
-        if respiration_raw:
-            center = float(np.median(respiration_raw))
-            result['respiration_waveform'] = [value - center for value in respiration_raw]
-            result['respiration_sample_rate_hz'] = float(sample_rate_hz)
-            result['respiration_unit'] = 'adc_counts_relative'
+        result.update(respiration_signal(respiration_raw, sample_rate_hz))
         return result
     if 'ecg_filtered' in header:
         raise ValueError('ecg_filtered 单位未知，请提供 ecg_raw 或已转换的单列 mV')

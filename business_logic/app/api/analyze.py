@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, Upl
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ai_model.inference.factory import ALL_MODELS, ANALYSIS_MODEL_TYPES
 from app.api.auth import current_user
 from app.core import errors
 from app.core.config import settings
@@ -34,13 +35,13 @@ class BodyContext(BaseModel):
 
 
 class ReanalysisOptions(BaseModel):
-    model_type: str | None = Field(default=None, pattern='^(cnn|hgb|ensemble|openecg|none)$')
+    model_type: str | None = Field(default=None, pattern=f"^({'|'.join(ANALYSIS_MODEL_TYPES)})$")
 
 
 @router.post('/analyze/ecg', status_code=202)
 async def upload(response: Response, file: UploadFile = File(...),
                  sample_rate_hz: float = Form(...), user: str = Depends(current_user),
-                 model_type: str | None = Form(default=None),
+                 model_type: str | None = Form(default=ALL_MODELS),
                  idempotency_key: str | None = Header(default=None, alias='Idempotency-Key')):
     if not file.filename or not file.filename.lower().endswith('.csv'):
         raise ValueError('首版仅支持单列 CSV；WFDB/EDF 解析待信号模块扩展')
@@ -53,8 +54,8 @@ async def upload(response: Response, file: UploadFile = File(...),
         raise ValueError('CSV 请使用 UTF-8 编码')
     signal = parse_csv(text, sample_rate_hz)
     if model_type is not None:
-        if model_type not in ('cnn', 'hgb', 'ensemble', 'openecg', 'none'):
-            raise ValueError('模型须为cnn、hgb、ensemble、openecg或none')
+        if model_type not in ANALYSIS_MODEL_TYPES:
+            raise ValueError('模型须为 ' + '、'.join(ANALYSIS_MODEL_TYPES))
         signal['model_type'] = model_type
     task, created = records.submit_task(user, signal, idempotency_key=idempotency_key)
     if created:
@@ -139,7 +140,7 @@ def access_log(identifier: str, action: str | None = None,
 
 @router.post('/records/{identifier}/reanalyze', status_code=202)
 def reanalyze(identifier: str, body: ReanalysisOptions | None = None, user: str = Depends(current_user)):
-    task = records.reanalyze(user, identifier, model_type=body.model_type if body else None)
+    task = records.reanalyze(user, identifier, model_type=(body.model_type if body else None) or ALL_MODELS)
     runner.enqueue(task['id'])
     return task
 
@@ -163,6 +164,13 @@ def patch(identifier: str, body: NoteUpdate, user: str = Depends(current_user)):
 @router.delete('/records/{identifier}')
 def delete(identifier: str, user: str = Depends(current_user)):
     return records.delete_record(user, identifier)
+
+
+@router.post('/records/{identifier}/quality-coach')
+def quality_coach(identifier: str, user: str = Depends(current_user)):
+    from app.services.quality_coach import explain_quality
+    record = records.detail(user, identifier)
+    return explain_quality(record['result'].get('quality') or {})
 
 
 @router.get('/records/{identifier}')

@@ -1,4 +1,6 @@
 import time
+
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from app.services import storage
@@ -95,13 +97,14 @@ def test_shared_only_read(client):
     client.delete('/api/v1/family/grants/' + grant['id'], headers=owner)
 
 
-def test_trends_timezone_boundary_and_summary(client):
+@pytest.mark.parametrize('bpm', [None, 72.5])
+def test_trends_timezone_boundary_and_summary(client, bpm):
     headers = account(client, 'trend-owner')
     record = create_record(client, headers)
     now = datetime.now(timezone.utc)
     target = (now - timedelta(days=1)).replace(hour=23, minute=30, second=0, microsecond=0)
     with storage.connect() as db:
-        db.execute('UPDATE records SET created_at=? WHERE id=?', (target.isoformat(), record['id']))
+        db.execute('UPDATE records SET created_at=?, heart_rate_bpm=? WHERE id=?', (target.isoformat(), bpm, record['id']))
     local_date = (target + timedelta(hours=8)).date().isoformat()
     utc_date = target.date().isoformat()
 
@@ -113,7 +116,9 @@ def test_trends_timezone_boundary_and_summary(client):
     assert point['records'] == 1
     assert local['summary']['total'] == 1
     assert local['summary']['insufficient'] == 0
-    assert local['summary']['heart_rate_days'] == 0
+    assert local['summary']['heart_rate_days'] == int(bpm is not None)
+    assert point['heart_rate_bpm'] == bpm
+    assert local['summary']['avg_heart_rate_bpm'] == bpm
     assert local['summary']['last_record_at'] == target.isoformat()
 
     utc = client.get('/api/v1/records/trends?days=3&timezone=UTC', headers=headers).json()

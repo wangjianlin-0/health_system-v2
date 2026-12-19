@@ -3,6 +3,15 @@ import os
 from pathlib import Path
 from typing import Protocol
 
+OPENECG_FOUR_CLASS = 'openecg_fourclass'
+OPENECG_FOUR_CLASS_CNN = 'openecg_fourclass_cnn'
+# Existing clients use 'all' for automatic analysis.
+ALL_MODELS = 'all'
+STANDARD_TRIO = 'standard_trio'
+DISTILLED = 'openecg_distilled'
+WITH_FOUR_CLASS = 'all_with_fourclass'
+ANALYSIS_MODEL_TYPES = (ALL_MODELS, STANDARD_TRIO, WITH_FOUR_CLASS, 'cnn', 'hgb', 'ensemble', 'openecg', OPENECG_FOUR_CLASS, OPENECG_FOUR_CLASS_CNN, 'none')
+
 class Classifier(Protocol):
     def predict(self, processed: dict) -> dict: ...
 
@@ -12,6 +21,12 @@ def load_classifier(model_type: str = 'none', model_path: str = '') -> Classifie
     if model_type == 'openecg':
         from ai_model.inference.openecg_adapter import OpenEcgClassifier
         return OpenEcgClassifier()
+    if model_type == DISTILLED:
+        from ai_model.inference.openecg_fourclass import BalancedDistilledClassifier
+        return BalancedDistilledClassifier()
+    if model_type == OPENECG_FOUR_CLASS:
+        from ai_model.inference.openecg_fourclass import OpenEcgFourClassClassifier
+        return OpenEcgFourClassClassifier()
     if model_type in ('cnn', 'hgb'):
         from ai_model.inference.edge_adapter import EdgeClassifier
         return EdgeClassifier(model_type)

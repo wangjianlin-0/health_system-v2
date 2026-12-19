@@ -43,7 +43,7 @@ export default function Analyze() {
     return () => {active = false;};
   }, [id]);
 
-  async function submitFile(file: File, rate: number, model: string) {
+  async function submitFile(file: File, rate: number) {
     setBusy(true);
     setProgress(0);
     setSubmitError('');
@@ -51,7 +51,7 @@ export default function Analyze() {
       const body = new FormData();
       body.append('file', file);
       body.append('sample_rate_hz', String(rate));
-      body.append('model_type', model);
+      body.append('model_type', 'all');
       const next = await uploadWithProgress<AnalysisTask>('/analyze/ecg', body, setProgress);
       setProgress(100);
       setSearch({task: next.id});
@@ -129,7 +129,7 @@ export default function Analyze() {
   return <section className="upload-page">
     <p className="eyebrow">记录与分析</p>
     <h1>新建记录</h1>
-    <UploadForm onSubmit={(file, rate, model) => void submitFile(file, rate, model)}
+    <UploadForm onSubmit={(file, rate) => void submitFile(file, rate)}
                 onReplay={() => void replay()} busy={busy} progress={progress} error={submitError} />
   </section>;
 }

@@ -54,3 +54,5 @@ tests/.tmp/*
 /*.spec
 
 /.desktop-exe-test/
+
+!ai_model/models/openecg_fourclass/balanced_distill.pt

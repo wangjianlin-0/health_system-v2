@@ -1,3 +1,4 @@
+import math
 import struct
 import time
 
@@ -52,9 +53,70 @@ def test_bluetooth_capture_ownership_and_persistence(tmp_path):
     signal = session.signal()
     assert len(signal['samples']) == 16
     assert signal['samples'][0] == pytest.approx(1234 * 2420 / (6 * 8388608))
+    assert signal['respiration_waveform'][:4] == [1.5, 0.5, -0.5, -1.5]
+    assert signal['respiration_sample_rate_hz'] == 500
     assert signal['acquisition']['source_dropped_samples'] is None
     assert (session.directory / 'capture.bin').read_bytes() == frame() * 4
     assert '8389842' in (session.directory / 'samples.csv').read_text()
+
+
+def test_live_respiration_preview_uses_recent_samples_and_preserves_full_signal(tmp_path, monkeypatch):
+    from hardware import realtime
+
+    count = 35 * 500
+    respiration_codes = [round(4000 * math.sin(2 * math.pi * i / 2000)) for i in range(count)]
+    body = b''.join(b'\xaa\xbb' + struct.pack('>II', 8388608 + resp, 8390000)
+                    for resp in respiration_codes)
+
+    class Serial:
+        def __init__(self, *_):
+            self.offset = 0
+
+        def read(self, size):
+            chunk = body[self.offset:self.offset + size]
+            self.offset += len(chunk)
+            return chunk
+
+        def close(self):
+            pass
+
+    class Analyzer:
+        def analyze(self, signal):
+            assert 20 * 500 <= len(signal['respiration_waveform']) <= 30 * 500
+            assert signal['respiration_sample_rate_hz'] == 500
+            return {'status': 'good', 'cycle_count': 6, 'rate_bpm': 15.0}
+
+    monkeypatch.setattr(realtime, 'RespirationAnalyzer', Analyzer)
+    monkeypatch.setattr(EdgeClassifier, 'predict', lambda *_: {'status': 'model_unavailable'})
+    manager = Acquisition()
+    capture = manager.start('resp-preview', 'COM9', 115200, 'source_10', 'cnn',
+                            tmp_path, serial_factory=Serial)
+    session = manager.get('resp-preview', capture['id'])
+    try:
+        deadline = time.monotonic() + 4
+        preview = session.snapshot()
+        while ((preview['sample_count'] != count or preview['respiration']['rate_bpm'] is None)
+               and time.monotonic() < deadline):
+            time.sleep(.02)
+            preview = session.snapshot()
+        respiration = preview['respiration']
+        assert preview['status'] == 'running'
+        assert respiration['rate_bpm'] == 15.0
+        assert respiration['status'] == 'ready'
+        assert respiration['display_sample_rate_hz'] == 25
+        assert len(respiration['points']) == 30 * 25
+        assert 5 < respiration['points'][0]['t'] < 5.1
+        assert 34.9 < respiration['points'][-1]['t'] < 35
+        assert max(point['v'] for point in respiration['points']) > 3000
+        session.stop()
+        session.respiration_thread.join(timeout=2)
+        assert session.snapshot()['respiration']['analyzed_through_sec'] == 35
+        signal = session.signal()
+        assert len(signal['respiration_waveform']) == len(signal['samples']) == count
+        assert signal['respiration_unit'] == 'adc_counts_relative'
+    finally:
+        manager.shutdown()
+        session.respiration_thread.join(timeout=2)
 
 
 def test_explicit_models_keep_input_contract():
@@ -130,6 +192,8 @@ def test_capture_api_save_once_and_raw_file(client, monkeypatch, tmp_path):
     record = task['record']
     assert record['source'] == 'ads1292r_bluetooth'
     assert record['result']['acquisition']['continuity_verified'] is False
+    assert len(record['result']['respiration_waveform']) == 40
+    assert record['result']['respiration_sample_rate_hz'] == 500
     raw = client.get('/api/v1/records/' + record['id'] + '/raw', headers=owner)
     assert raw.status_code == 200
     assert 'resp_raw,ecg_raw' in raw.text

@@ -29,9 +29,31 @@ export interface HeartRate {
   rr_cv?: number;
   regularity?: string | null;
 }
+export interface IntegratedEvidence {
+  dimensions: {
+    rhythm: Record<string, string[]>;
+    conduction: Record<string, string[]>;
+    intervals_ms: Record<string, number>;
+    beats: {counts: Record<string, number>; review_status?: string};
+    rate: {average_bpm?: number; rr_mean_ms?: number};
+    respiration: {rate_bpm?: number; cycle_count?: number};
+    quality: {score?: number};
+  };
+  central_window?: number[] | null;
+  central_status?: string;
+  central_source?: string | null;
+  standard_status?: string;
+  conflicts: {dimension: string; count?: number; window?: number[]; standard?: string; central?: string}[];
+}
+
 export interface Prediction {
+  joint_analysis?: {
+    central_fourclass?: {status: string; display_label?: string; analysis_scope?: {start_sec: number; end_sec: number}};
+    beat_review: {status: string; cnn_status: string; agree_count: number; disagree_count: number; unmatched_primary: number};
+  };
   intervals_ms?: Partial<Record<'qrs_duration' | 'pr' | 'qt' | 'p_duration' | 't_duration', number | null>> | null;
   evidence?: {
+    integrated?: IntegratedEvidence;
     measurements?: Pick<Prediction, 'heart_rate' | 'beats' | 'intervals_ms'>;
     rhythm_analysis?: RhythmAnalysis;
     beat_analysis?: BeatAnalysis;
@@ -59,6 +81,7 @@ export interface Prediction {
     status?: string;
     summary?: string;
     elderly_summary?: string;
+    family_sections?: Array<{key: string; title: string; text: string}>;
     professional_interpretation?: string;
     condition_education?: Array<{condition: string; what_it_means: string; possible_symptoms: string[];
       common_associations: string[]; when_to_seek_care: string[]; not_patient_facts: boolean}>;
@@ -143,6 +166,8 @@ export interface WaveformWindow {
   points: WaveformPoint[];
 }
 export interface RecordSummary {
+  title?: string;
+  model_type?: string;
   id: string;
   created_at: string;
   updated_at: string;
@@ -341,4 +366,23 @@ export function outcomeLabel(outcome: string | null): string {
   if (outcome === 'model_unavailable') return '未接入模型';
   if (outcome === 'unknown') return '结果未知';
   return outcome || '—';
+}
+
+export function recordSourceLabel(source: string | null): string {
+  const labels: Record<string, string> = {csv_export: 'CSV 导入', csv_upload: 'CSV 导入', synthetic_replay: '示例回放', live_capture: '实时测量', ads1292r_bluetooth: '实时测量', ads1292r_csv: 'CSV 导入'};
+  return source ? labels[source] ?? '心电测量' : '心电测量';
+}
+
+export function modelDisplay(version?: string | null, requested?: string | null): string {
+  if (requested === 'all') return '智能联合分析';
+  if (requested === 'openecg_fourclass_cnn') return 'OpenECG 四分类 + CNN';
+  if (requested === 'openecg_fourclass') return 'OpenECG 四分类';
+  if (requested === 'none') return '仅信号检查';
+  const value = (version || requested || '').toLowerCase();
+  if (requested === 'ensemble' || value.includes('ensemble') || value.includes('primary+hgb')) return 'CNN + HGB 复核';
+  if (value.includes('openecg')) return 'OpenECG';
+  if (value.includes('hgb')) return 'HGB v92';
+  if (value.includes('cnn')) return 'CNN H27';
+  if (value === 'none' || value.includes('signal')) return '仅信号检查';
+  return '未获得模型结果';
 }

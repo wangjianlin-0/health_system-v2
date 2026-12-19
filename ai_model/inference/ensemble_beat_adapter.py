@@ -20,7 +20,12 @@ class EnsembleBeatClassifier:
             return {**primary, 'review_model': review, 'agreement': {'status': 'unavailable'}}
         primary_items = (primary.get('beats') or {}).get('items') or []
         review_items = (review.get('beats') or {}).get('items') or []
-        comparisons = self._compare(primary_items, review_items)
+        def classified(items):
+            return [row for row in items if row.get('valid', True)
+                    and row.get('label') in {'N', 'S', 'V', 'F', 'VF'}]
+
+        comparisons = self._compare(classified(primary_items), classified(review_items))
+        matched = sum(row['status'] != 'primary_only' for row in comparisons)
         disagreements = [row for row in comparisons if row['status'] == 'disagree']
         version = self.model_version
         if primary.get('cnn_backend') in ('int8', 'native_fp32'):
@@ -34,8 +39,8 @@ class EnsembleBeatClassifier:
                 'model_sha256': review.get('model_sha256'),
             },
             'agreement': {
-                'status': 'review_required' if disagreements else 'consistent',
-                'matched_beats': len(comparisons),
+                'status': 'review_required' if disagreements else 'consistent' if matched else 'unavailable',
+                'matched_beats': matched,
                 'agree_count': sum(row['status'] == 'agree' for row in comparisons),
                 'disagree_count': len(disagreements),
                 'unmatched_primary': sum(row['status'] == 'primary_only' for row in comparisons),
@@ -44,7 +49,7 @@ class EnsembleBeatClassifier:
             },
             'explanation': (primary.get('explanation') or '') +
                            (' 检测到CNN/HGB逐拍不一致，建议人工复核。' if disagreements else
-                            ' CNN/HGB在可匹配心拍上一致。'),
+                            ' CNN/HGB在可匹配心拍上一致。' if matched else ' 无可复核的配对心拍。'),
         }
 
     @staticmethod

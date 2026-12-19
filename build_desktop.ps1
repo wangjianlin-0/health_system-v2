@@ -10,6 +10,7 @@ try {
     --collect-all openecg --collect-all opendsp --collect-all onnxruntime `
     --collect-submodules uvicorn --hidden-import tkinter `
     --add-data 'frontend/dist;frontend/dist' --add-data 'business_logic/db;business_logic/db' `
+    --add-data 'ai_model/models/openecg_fourclass/readout.npz;ai_model/models/openecg_fourclass' `
     --add-data 'csv/ptbxl_00001_lead_II_500Hz_10s.csv;csv' `
     --add-data 'csv/LICENSE-PTBXL.txt;csv' desktop_launcher.py
 if ($LASTEXITCODE -ne 0) { throw 'EXE build failed' }

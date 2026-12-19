@@ -65,6 +65,9 @@ def build_evidence_payload(prediction: dict[str, Any], quality: dict[str, Any]) 
             'confidence': prediction.get('confidence'),
             'task_type': prediction.get('task_type'),
             'model_version': prediction.get('model_version'),
+            **({'display_label': prediction['display_label'],
+                'window': prediction['analysis_scope']}
+               if prediction.get('display_label') and prediction.get('analysis_scope') else {}),
         },
         'concepts': build_concepts(prediction, quality),
         'measurements': {
